@@ -1,0 +1,921 @@
+import { useEffect, useRef, useState } from "react";
+import { LegalPage } from "./components/LegalPage.jsx";
+import { MapCanvas } from "./components/MapCanvas.jsx";
+import { VehicleIcon } from "./components/VehicleIcon.jsx";
+import { logout, sendOtp, verifyOtp } from "./services/authService.js";
+import { getMyProfile, updateMyProfile } from "./services/userService.js";
+
+const SESSION_KEY = "ridex.session";
+const PATH_BY_SCREEN = {
+  home: "/home",
+  plan: "/plan",
+  "ride-selection": "/rides",
+  searching: "/searching",
+  "driver-found": "/driver-found",
+  "in-trip": "/trip",
+  receipt: "/receipt",
+  activity: "/activity",
+  account: "/profile"
+};
+const SCREEN_BY_PATH = Object.fromEntries(
+  Object.entries(PATH_BY_SCREEN).map(([screen, path]) => [path, screen])
+);
+const LEGAL_BY_PATH = { "/terms": "terms", "/privacy": "privacy" };
+const VALID_PATHS = new Set(["/login", ...Object.keys(SCREEN_BY_PATH), ...Object.keys(LEGAL_BY_PATH)]);
+const PLACES = [
+  { name: "City Railway Station", area: "Station Road", distance: "4.2 km" },
+  { name: "Central Bus Stand", area: "GT Road", distance: "3.1 km" },
+  { name: "Grand Mall", area: "Sector 25", distance: "6.8 km" },
+  { name: "Civil Hospital", area: "Model Town", distance: "2.4 km" },
+  { name: "Tech Park Gate 2", area: "Industrial Area", distance: "9.5 km" }
+];
+const RIDES = [
+  { id: "bike", name: "Bike", minutes: 2, seats: 1, fare: 49 },
+  { id: "auto", name: "Auto", minutes: 4, seats: 3, fare: 86 },
+  { id: "mini", name: "Cab Mini", minutes: 5, seats: 4, fare: 142 },
+  { id: "xl", name: "Cab XL", minutes: 8, seats: 6, fare: 228 }
+];
+
+function normalizePath(path) {
+  return VALID_PATHS.has(path) ? path : "/login";
+}
+
+function readSession() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(SESSION_KEY) || "null");
+    return stored?.token ? stored : null;
+  } catch {
+    localStorage.removeItem(SESSION_KEY);
+    return null;
+  }
+}
+
+function saveSession(token, user) {
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ token, user }));
+}
+
+function Icon({ name, size = 22 }) {
+  const paths = {
+    back: <path d="m15 18-6-6 6-6" />,
+    search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></>,
+    pin: <><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z" /><circle cx="12" cy="10" r="2.5" /></>,
+    home: <><path d="m3 10 9-7 9 7" /><path d="M5 9v12h14V9M9 21v-7h6v7" /></>,
+    activity: <><path d="M3 12h4l3-8 4 16 3-8h4" /></>,
+    user: <><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></>,
+    menu: <><path d="M4 6h16M4 12h16M4 18h16" /></>,
+    plus: <><path d="M12 5v14M5 12h14" /></>,
+    chevron: <path d="m9 18 6-6-6-6" />,
+    close: <><path d="m18 6-12 12M6 6l12 12" /></>,
+    shield: <><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z" /><path d="m9 12 2 2 4-4" /></>,
+    clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
+    star: <path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z" />,
+    check: <path d="m5 12 4 4L19 6" />,
+    card: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 10h18" /></>,
+    heart: <path d="M20.8 8.8c0 5-8.8 11-8.8 11s-8.8-6-8.8-11A4.8 4.8 0 0 1 12 6a4.8 4.8 0 0 1 8.8 2.8Z" />
+  };
+
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {paths[name]}
+    </svg>
+  );
+}
+
+function Brand({ inverse = false }) {
+  return <span className={`brand ${inverse ? "brand-inverse" : ""}`}>Ride<span>X</span></span>;
+}
+
+function PrimaryButton({ children, onClick, disabled = false, secondary = false, className = "", type = "button" }) {
+  return (
+    <button
+      type={type}
+      className={`button ${secondary ? "button-secondary" : "button-primary"} ${className}`}
+      onClick={onClick}
+      disabled={disabled}
+    >
+      {children}
+    </button>
+  );
+}
+
+function HeroCar() {
+  return (
+    <div className="hero-art" aria-hidden="true">
+      <div className="hero-sun" />
+      <div className="skyline skyline-back"><i /><i /><i /><i /><i /></div>
+      <svg className="hero-car" viewBox="0 0 470 190">
+        <path d="M67 103 104 48c9-13 22-20 38-20h166c17 0 31 8 42 21l44 54 39 15c12 5 19 15 19 28v20H20v-20c0-11 7-21 17-25l30-12Z" fill="#2f4bff" />
+        <path d="m122 52 24-1h68v49H91l25-38c2-5 3-8 6-10Zm111-1h68c9 0 16 4 23 12l29 37h-120V51Z" fill="#dfe4ff" />
+        <circle cx="111" cy="153" r="38" fill="#10131a" stroke="#fff" strokeWidth="12" />
+        <circle cx="365" cy="153" r="38" fill="#10131a" stroke="#fff" strokeWidth="12" />
+      </svg>
+      <div className="road-lines"><i /><i /><i /><i /></div>
+    </div>
+  );
+}
+
+function AuthScreen({ onAuthenticated, onOpenLegal }) {
+  const [step, setStep] = useState("phone");
+  const [phoneInput, setPhoneInput] = useState("");
+  const [otp, setOtp] = useState("");
+  const [demoOtp, setDemoOtp] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const phone = `+91${phoneInput}`;
+
+  async function requestCode(event) {
+    event.preventDefault();
+    if (!/^\d{10}$/.test(phoneInput)) {
+      setError("Enter a valid 10-digit mobile number.");
+      return;
+    }
+
+    setBusy(true);
+    setError("");
+    try {
+      const result = await sendOtp(phone);
+      setDemoOtp(result.otp || "");
+      setStep("otp");
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitCode(event) {
+    event.preventDefault();
+    if (!/^\d{6}$/.test(otp)) {
+      setError("Enter the 6-digit code.");
+      return;
+    }
+
+    setBusy(true);
+    setError("");
+    try {
+      const result = await verifyOtp(phone, otp);
+      await onAuthenticated(result.token, result.user);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="auth-page">
+      <section className="auth-story">
+        <div className="auth-brand"><Brand inverse /></div>
+        <div className="auth-copy">
+          <p className="eyebrow">YOUR NEXT RIDE STARTS HERE</p>
+          <h1>Your city,<br />one tap away.</h1>
+          <p>Book a bike, auto or cab in seconds.</p>
+        </div>
+        <HeroCar />
+        <div className="story-footnote"><span className="live-dot" /> Rides that move with you</div>
+      </section>
+
+      <section className="auth-card">
+        <div className="auth-form-wrap">
+          <div className="auth-mobile-brand"><Brand /></div>
+          {step === "phone" ? (
+            <>
+              <p className="eyebrow auth-eyebrow">WELCOME TO RIDEX</p>
+              <h2>Let's get you<br className="mobile-break" /> moving.</h2>
+              <p className="auth-subtitle">Enter your mobile number to get started.</p>
+              <form onSubmit={requestCode} className="auth-form">
+                <label htmlFor="phone">Mobile number</label>
+                <div className="phone-input-row">
+                  <span className="country-code">+91 <span>▾</span></span>
+                  <input
+                    autoComplete="tel-national"
+                    id="phone"
+                    inputMode="numeric"
+                    maxLength={10}
+                    onChange={(event) => setPhoneInput(event.target.value.replace(/\D/g, ""))}
+                    placeholder="98765 43210"
+                    value={phoneInput}
+                  />
+                </div>
+                {error && <p className="form-error" role="alert">{error}</p>}
+                <PrimaryButton className="auth-submit" disabled={busy} type="submit">
+                  {busy ? "Sending code..." : <>Send OTP <span aria-hidden="true">→</span></>}
+                </PrimaryButton>
+              </form>
+              <p className="terms-copy">
+                By continuing, you accept the{" "}
+                <button className="legal-inline-link" onClick={() => onOpenLegal("terms")}>Terms</button>
+                {" "}and{" "}
+                <button className="legal-inline-link" onClick={() => onOpenLegal("privacy")}>Privacy Policy</button>.
+              </p>
+            </>
+          ) : (
+            <>
+              <button className="text-back" onClick={() => { setStep("phone"); setOtp(""); setError(""); }}>
+                <Icon name="back" size={18} /> Change number
+              </button>
+              <p className="eyebrow auth-eyebrow">VERIFY YOUR NUMBER</p>
+              <h2>One quick<br className="mobile-break" /> check.</h2>
+              <p className="auth-subtitle">We sent a 6-digit code to <strong>+91 {phoneInput}</strong>.</p>
+              <form onSubmit={submitCode} className="auth-form">
+                <label htmlFor="otp">Verification code</label>
+                <input
+                  autoComplete="one-time-code"
+                  className="otp-input"
+                  id="otp"
+                  inputMode="numeric"
+                  maxLength={6}
+                  onChange={(event) => setOtp(event.target.value.replace(/\D/g, ""))}
+                  placeholder="· · · · · ·"
+                  value={otp}
+                />
+                {demoOtp && <p className="demo-code">Demo OTP <strong>{demoOtp}</strong></p>}
+                {error && <p className="form-error" role="alert">{error}</p>}
+                <PrimaryButton className="auth-submit" disabled={busy} type="submit">
+                  {busy ? "Verifying..." : <>Verify & continue <span aria-hidden="true">→</span></>}
+                </PrimaryButton>
+              </form>
+              <button className="resend-link" disabled={busy} onClick={requestCode}>Didn't get a code? <strong>Send again</strong></button>
+            </>
+          )}
+          <div className="auth-safe-note"><Icon name="shield" size={17} /> Your number stays private and secure.</div>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function BottomNav({ active, onNavigate }) {
+  return (
+    <nav className="bottom-nav" aria-label="Main navigation">
+      {[
+        ["home", "Home"],
+        ["activity", "Activity"],
+        ["user", "Account"]
+      ].map(([icon, label]) => {
+        const key = label.toLowerCase();
+        return (
+          <button
+            aria-current={active === key ? "page" : undefined}
+            className={active === key ? "nav-item active" : "nav-item"}
+            key={key}
+            onClick={() => onNavigate(key)}
+          >
+            <Icon name={icon} size={20} />
+            <span>{label}</span>
+          </button>
+        );
+      })}
+    </nav>
+  );
+}
+
+function MapHeader({ onAccount, brand = false, back, right }) {
+  return (
+    <header className="map-header">
+      {back ? (
+        <button className="round-button map-back" onClick={back} aria-label="Go back"><Icon name="back" /></button>
+      ) : (
+        <button className="round-button menu-button" onClick={onAccount} aria-label="Open account"><Icon name="menu" /></button>
+      )}
+      {brand && <Brand inverse />}
+      {right}
+    </header>
+  );
+}
+
+function HomeScreen({ profile, onNavigate, onStartPlan, setRideType }) {
+  return (
+    <main className="home-screen">
+      <MapCanvas />
+      <MapHeader onAccount={() => onNavigate("account")} brand />
+      <section className="home-sheet">
+        <div className="sheet-handle" />
+        <p className="eyebrow home-eyebrow">MONDAY, YOUR WAY</p>
+        <h1>Good morning{profile?.firstName ? `, ${profile.firstName}` : ""}</h1>
+        <button className="destination-search" onClick={() => onStartPlan()}>
+          <Icon name="search" size={22} />
+          <span>Where to?</span>
+          <span className="search-shortcut">⌘ K</span>
+        </button>
+        <div className="ride-modes" aria-label="Choose a ride type">
+          {[
+            ["bike", "Bike"],
+            ["auto", "Auto"],
+            ["cab", "Cab"]
+          ].map(([type, label]) => (
+            <button className={`ride-mode ride-mode-${type}`} key={type} onClick={() => { setRideType(type === "cab" ? "mini" : type); onStartPlan(); }}>
+              <VehicleIcon type={type} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+        <button className="saved-place" onClick={() => { onStartPlan("Green Park, Sector 12"); }}>
+          <span className="saved-place-icon"><Icon name="home" size={21} /></span>
+          <span className="saved-place-copy"><strong>Home</strong><small>Green Park, Sector 12</small></span>
+          <Icon name="chevron" size={19} />
+        </button>
+        <BottomNav active="home" onNavigate={onNavigate} />
+      </section>
+    </main>
+  );
+}
+
+function ScreenHeader({ title, onBack, tag }) {
+  return (
+    <header className="screen-header">
+      <button className="round-button" onClick={onBack} aria-label="Go back"><Icon name="back" /></button>
+      <div><h1>{title}</h1>{tag && <span>{tag}</span>}</div>
+      <Brand />
+    </header>
+  );
+}
+
+function PlanScreen({ destination, setDestination, pickup, setPickup, stops, setStops, onBack, onChoose }) {
+  const [query, setQuery] = useState(destination);
+  const [showMapHint, setShowMapHint] = useState(false);
+
+  function choosePlace(place) {
+    setDestination(place);
+    onChoose(place);
+  }
+
+  return (
+    <main className="plan-page">
+      <ScreenHeader onBack={onBack} title="Plan your ride" />
+      <section className="plan-fields">
+        <div className="route-rail" aria-hidden="true"><span /><i /><span /></div>
+        <label className="field-label" htmlFor="pickup">Pickup</label>
+        <input id="pickup" className="text-field pickup-field" value={pickup} onChange={(event) => setPickup(event.target.value)} />
+        {stops.map((stop, index) => (
+          <div className="extra-stop" key={index}>
+            <label className="field-label" htmlFor={`stop-${index}`}>Stop {index + 1}</label>
+            <input id={`stop-${index}`} className="text-field" value={stop} placeholder="Add a stop" onChange={(event) => setStops(stops.map((item, itemIndex) => itemIndex === index ? event.target.value : item))} />
+            <button className="remove-stop" onClick={() => setStops(stops.filter((_, itemIndex) => itemIndex !== index))} aria-label="Remove stop"><Icon name="close" size={17} /></button>
+          </div>
+        ))}
+        <label className="field-label" htmlFor="destination">Drop</label>
+        <div className="destination-field-wrap">
+          <input
+            id="destination"
+            className="text-field destination-field"
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Enter destination"
+            value={query}
+          />
+          {query && <button className="clear-field" onClick={() => { setQuery(""); setDestination(""); }} aria-label="Clear destination"><Icon name="close" size={17} /></button>}
+        </div>
+        <div className="plan-actions">
+          <button className="outline-pill" onClick={() => setStops([...stops, ""])}><Icon name="plus" size={18} /> Add stop</button>
+          <button className={`outline-pill ${showMapHint ? "pill-selected" : ""}`} onClick={() => setShowMapHint(!showMapHint)}><Icon name="pin" size={18} /> Set on map</button>
+        </div>
+        {showMapHint && <p className="map-hint">Tap a suggested place or enter an address to set your drop-off.</p>}
+      </section>
+      <section className="places-section">
+        <div className="section-heading"><span>Suggested places</span><small>NEAR YOU</small></div>
+        {PLACES.filter((place) => `${place.name} ${place.area}`.toLowerCase().includes(query.toLowerCase())).map((place) => (
+          <button className="place-row" key={place.name} onClick={() => choosePlace(place.name)}>
+            <span className="place-icon"><Icon name="pin" size={19} /></span>
+            <span className="place-copy"><strong>{place.name}</strong><small>{place.area}</small></span>
+            <span className="place-distance">{place.distance}</span>
+          </button>
+        ))}
+        {query && !PLACES.some((place) => place.name.toLowerCase() === query.toLowerCase()) && (
+          <button className="place-row custom-place" onClick={() => choosePlace(query)}>
+            <span className="place-icon"><Icon name="search" size={19} /></span>
+            <span className="place-copy"><strong>Drop at “{query}”</strong><small>Use this destination</small></span>
+            <Icon name="chevron" size={18} />
+          </button>
+        )}
+      </section>
+    </main>
+  );
+}
+
+function RideSelection({ selectedRide, setSelectedRide, destination, payment, setPayment, onBack, onBook, notify }) {
+  const [couponOpen, setCouponOpen] = useState(false);
+  const [coupon, setCoupon] = useState("");
+  const [couponApplied, setCouponApplied] = useState(false);
+  const selected = RIDES.find((ride) => ride.id === selectedRide) || RIDES[1];
+
+  return (
+    <main className="ride-screen ride-selection-screen">
+      <MapCanvas route />
+      <MapHeader back={onBack} right={<span className="distance-chip"><Icon name="pin" size={15} /> 6.7 km</span>} />
+      <section className="ride-sheet">
+        <div className="sheet-handle" />
+        <div className="ride-sheet-heading">
+          <div><p className="eyebrow">YOUR RIDE, YOUR WAY</p><h1>Choose a ride</h1></div>
+          <span className="destination-chip"><Icon name="pin" size={14} /> {destination || "Your destination"}</span>
+        </div>
+        <div className="ride-options">
+          {RIDES.map((ride) => (
+            <button
+              aria-pressed={selectedRide === ride.id}
+              className={`ride-option ${selectedRide === ride.id ? "ride-option-selected" : ""}`}
+              key={ride.id}
+              onClick={() => setSelectedRide(ride.id)}
+            >
+              <VehicleIcon type={ride.id === "mini" || ride.id === "xl" ? "cab" : ride.id} />
+              <span className="ride-option-copy"><strong>{ride.name}</strong><small>{ride.minutes} min away <i>·</i> {ride.seats} {ride.seats === 1 ? "seat" : "seats"}</small></span>
+              <strong className="ride-fare">₹{ride.fare}</strong>
+            </button>
+          ))}
+        </div>
+        <div className="ride-extras">
+          <button className="payment-choice" onClick={() => setPayment(payment === "UPI" ? "Cash" : "UPI")}>
+            <span className="payment-icon"><Icon name="card" size={17} /></span>
+            Pay by <strong>{payment}</strong><span className="chevron-small">⌄</span>
+          </button>
+          {couponApplied ? (
+            <button className="coupon-applied" onClick={() => { setCouponApplied(false); setCoupon(""); }}>✓ {coupon.toUpperCase()} applied</button>
+          ) : (
+            <button className="coupon-link" onClick={() => setCouponOpen(!couponOpen)}>Apply coupon</button>
+          )}
+        </div>
+        {couponOpen && !couponApplied && (
+          <form className="coupon-form" onSubmit={(event) => { event.preventDefault(); if (coupon.trim()) { setCouponApplied(true); setCouponOpen(false); notify("Coupon applied. Your ride is ready."); } }}>
+            <input aria-label="Coupon code" onChange={(event) => setCoupon(event.target.value)} placeholder="Enter promo code" value={coupon} />
+            <button type="submit" disabled={!coupon.trim()}>Apply</button>
+          </form>
+        )}
+        <PrimaryButton className="book-button" onClick={onBook}>Book {selected.name} <span>· ₹{selected.fare}</span><b>→</b></PrimaryButton>
+        <p className="ride-footnote"><Icon name="shield" size={14} /> Free cancellation for the next 2 minutes</p>
+      </section>
+    </main>
+  );
+}
+
+function SearchingScreen({ selectedRide, onCancel, onFound }) {
+  const selected = RIDES.find((ride) => ride.id === selectedRide) || RIDES[1];
+  return (
+    <main className="ride-screen full-map-screen">
+      <MapCanvas route />
+      <MapHeader back={onCancel} right={<span className="map-brand-chip">Ride<span>X</span></span>} />
+      <section className="status-sheet">
+        <div className="sheet-handle" />
+        <span className="status-orbit"><span /></span>
+        <p className="eyebrow">HANG TIGHT</p>
+        <h1>Finding your<br />driver</h1>
+        <p className="status-subtitle">{selected.name} · ₹{selected.fare} · Usually under 2 minutes</p>
+        <div className="progress-track"><span className="progress-animated" /></div>
+        <PrimaryButton className="demo-dark-button" onClick={onFound}>Preview: driver found</PrimaryButton>
+        <button className="cancel-button" onClick={onCancel}>Cancel request</button>
+      </section>
+    </main>
+  );
+}
+
+function DriverFoundScreen({ onCancel, onStartTrip, notify }) {
+  return (
+    <main className="ride-screen full-map-screen">
+      <MapCanvas route />
+      <MapHeader back={onCancel} right={<span className="arrival-chip"><span className="live-dot" /> Arriving in 3 min</span>} />
+      <section className="driver-sheet">
+        <div className="sheet-handle" />
+        <div className="pin-share"><span>Share PIN with driver</span><strong>4827</strong></div>
+        <div className="driver-card">
+          <span className="driver-avatar">RK</span>
+          <span className="driver-details"><strong>Rakesh Kumar</strong><small><span className="rating-star">★</span> 4.9 rating · Green auto</small></span>
+          <span className="plate-number">XX 00 AB 1234</span>
+        </div>
+        <div className="driver-actions">
+          <a className="driver-action" href="tel:+911234567890">Call</a>
+          <button className="driver-action" onClick={() => notify("Chat will be available when your driver connects.")}>Chat</button>
+          <button className="driver-action driver-cancel" onClick={onCancel}>Cancel</button>
+        </div>
+        <PrimaryButton className="start-trip-button" onClick={onStartTrip}>Preview: start trip <span>→</span></PrimaryButton>
+      </section>
+    </main>
+  );
+}
+
+function TripScreen({ onEndTrip, notify }) {
+  async function shareTrip() {
+    const shareText = "I'm on a RideX trip. Track my journey with RideX.";
+    try {
+      if (navigator.share) await navigator.share({ title: "My RideX trip", text: shareText });
+      else if (navigator.clipboard) {
+        await navigator.clipboard.writeText(shareText);
+        notify("Trip details copied. Share them with someone you trust.");
+      } else {
+        notify("Your trip is in progress. Share your ride details with someone you trust.");
+      }
+    } catch (error) {
+      if (error.name !== "AbortError") notify("Couldn't open sharing on this device.");
+    }
+  }
+
+  return (
+    <main className="ride-screen full-map-screen">
+      <MapCanvas route />
+      <MapHeader back={onEndTrip} right={<button className="sos-button" onClick={() => notify("Demo only: emergency services are not connected.")}>SOS</button>} />
+      <section className="trip-sheet">
+        <div className="sheet-handle" />
+        <p className="eyebrow">ENJOY THE RIDE</p>
+        <h1>12 min to drop</h1>
+        <p className="trip-destination"><strong>City Railway Station</strong><span>2.6 km left</span></p>
+        <div className="trip-progress"><span /></div>
+        <div className="trip-safe-card"><Icon name="shield" size={20} /><span><strong>Your trip is protected</strong><small>Share your live trip with someone you trust.</small></span></div>
+        <button className="share-trip-button" onClick={shareTrip}>Share trip with family <Icon name="chevron" size={18} /></button>
+        <PrimaryButton className="demo-dark-button" onClick={onEndTrip}>Preview: end trip</PrimaryButton>
+      </section>
+    </main>
+  );
+}
+
+function ReceiptScreen({ onHome, payment, notify }) {
+  const [rating, setRating] = useState(4);
+  const [paid, setPaid] = useState(false);
+
+  function completePayment(method) {
+    setPaid(true);
+    notify(method === "UPI" ? "UPI payment is ready to connect." : "Cash payment recorded. Thanks for riding!");
+    if (method === "Cash") setTimeout(onHome, 1200);
+  }
+
+  return (
+    <main className="receipt-page">
+      <div className="receipt-topline"><Brand /><span className="receipt-check"><Icon name="check" size={20} /></span></div>
+      <p className="eyebrow">RIDE COMPLETE</p>
+      <h1>You have arrived</h1>
+      <section className="fare-card">
+        <span>Total fare</span>
+        <strong>₹86</strong>
+        <small>Auto · 6.7 km · 19 min</small>
+      </section>
+      <div className="fare-lines">
+        <p><span>Base fare</span><strong>₹30</strong></p>
+        <p><span>Distance and time</span><strong>₹48</strong></p>
+        <p><span>Taxes and fees</span><strong>₹8</strong></p>
+      </div>
+      <section className="rating-section">
+        <div><h2>Rate your driver</h2><p>How was your ride with Rakesh?</p></div>
+        <div className="rating-buttons" role="group" aria-label="Rate your driver">
+          {[1, 2, 3, 4, 5].map((value) => (
+            <button aria-label={`${value} star${value === 1 ? "" : "s"}`} aria-pressed={rating === value} className={value <= rating ? "star-button selected" : "star-button"} key={value} onClick={() => setRating(value)}>
+              <Icon name="star" size={21} />
+            </button>
+          ))}
+        </div>
+      </section>
+      <div className="receipt-actions">
+        <PrimaryButton disabled={paid} onClick={() => completePayment("UPI")}>{paid ? "Payment noted" : `Pay ₹86 by ${payment}`}</PrimaryButton>
+        <button className="cash-link" disabled={paid} onClick={() => completePayment("Cash")}>Paid in cash</button>
+      </div>
+    </main>
+  );
+}
+
+function AccountScreen({ profile, onSave, onLogout, onNavigate, onOpenLegal, busy }) {
+  const [firstName, setFirstName] = useState(profile?.firstName || "");
+  const [lastName, setLastName] = useState(profile?.lastName || "");
+  const [email, setEmail] = useState(profile?.email || "");
+  const [edit, setEdit] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setFirstName(profile?.firstName || "");
+    setLastName(profile?.lastName || "");
+    setEmail(profile?.email || "");
+  }, [profile]);
+
+  async function save(event) {
+    event.preventDefault();
+    const changes = {};
+    if (firstName.trim() && firstName.trim() !== profile?.firstName) changes.firstName = firstName.trim();
+    if (lastName.trim() && lastName.trim() !== profile?.lastName) changes.lastName = lastName.trim();
+    if (email.trim() !== (profile?.email || "")) changes.email = email.trim() || null;
+
+    if (!Object.keys(changes).length) {
+      setEdit(false);
+      return;
+    }
+
+    setError("");
+    try {
+      await onSave(changes);
+      setEdit(false);
+    } catch (saveError) {
+      setError(saveError.message);
+    }
+  }
+
+  return (
+    <main className="utility-page">
+      <header className="utility-header">
+        <div><p className="eyebrow">YOUR RIDEX</p><h1>Account</h1></div>
+        <Brand />
+      </header>
+      <section className="account-profile-card">
+        <span className="profile-avatar">{profile?.firstName?.[0]?.toUpperCase() || "R"}</span>
+        <div><strong>{[profile?.firstName, profile?.lastName].filter(Boolean).join(" ") || "Your profile"}</strong><span>{profile?.phone || "Add your name to personalize your account"}</span></div>
+        <button className="edit-profile-button" onClick={() => setEdit(!edit)}>{edit ? "Cancel" : "Edit"}</button>
+      </section>
+      {edit && (
+        <form className="profile-edit-form" onSubmit={save}>
+          <div className="profile-form-grid">
+            <label>First name<input maxLength={50} onChange={(event) => setFirstName(event.target.value)} placeholder="Your first name" value={firstName} /></label>
+            <label>Last name<input maxLength={50} onChange={(event) => setLastName(event.target.value)} placeholder="Your last name" value={lastName} /></label>
+          </div>
+          <label>Email address<input autoComplete="email" onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" type="email" value={email} /></label>
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <PrimaryButton disabled={busy} type="submit">{busy ? "Saving..." : "Save changes"}</PrimaryButton>
+        </form>
+      )}
+      <section className="account-list">
+        <button className="account-row" onClick={() => setEdit(true)}><span className="account-row-icon"><Icon name="user" /></span><span><strong>Personal information</strong><small>Manage your profile details</small></span><Icon name="chevron" size={18} /></button>
+        <button className="account-row" onClick={() => onNavigate("activity")}><span className="account-row-icon"><Icon name="clock" /></span><span><strong>Your rides</strong><small>See your recent ride activity</small></span><Icon name="chevron" size={18} /></button>
+        <button className="account-row" onClick={() => onNavigate("plan")}><span className="account-row-icon"><Icon name="heart" /></span><span><strong>Saved places</strong><small>Home · Green Park, Sector 12</small></span><Icon name="chevron" size={18} /></button>
+        <div className="account-row static-row"><span className="account-row-icon"><Icon name="card" /></span><span><strong>Payment methods</strong><small>UPI and cash</small></span><span className="payment-tag">UPI</span></div>
+      </section>
+      <button className="logout-button" onClick={onLogout}>Log out <span>↗</span></button>
+      <div className="account-legal-links">
+        <span>Legal</span>
+        <button onClick={() => onOpenLegal("terms")}>Terms of service</button>
+        <button onClick={() => onOpenLegal("privacy")}>Privacy policy</button>
+      </div>
+      <p className="version-label">RideX Rider · Made for getting there</p>
+      <BottomNav active="account" onNavigate={onNavigate} />
+    </main>
+  );
+}
+
+function ActivityScreen({ onNavigate }) {
+  return (
+    <main className="utility-page">
+      <header className="utility-header">
+        <div><p className="eyebrow">YOUR JOURNEYS</p><h1>Activity</h1></div>
+        <Brand />
+      </header>
+      <div className="activity-intro"><span className="activity-illustration"><Icon name="activity" size={34} /></span><h2>Every ride has a story.</h2><p>Your recent trips will show up here.</p></div>
+      <section className="activity-list">
+        <p className="section-heading"><span>DEMO RIDES</span><small>RECENT</small></p>
+        <article className="activity-card">
+          <span className="activity-vehicle"><VehicleIcon type="auto" /></span>
+          <span className="activity-details"><strong>City Railway Station</strong><small>Green Park · Today, 9:42 AM</small></span>
+          <span className="activity-fare">₹86</span>
+        </article>
+        <article className="activity-card">
+          <span className="activity-vehicle cab"><VehicleIcon type="cab" /></span>
+          <span className="activity-details"><strong>Grand Mall</strong><small>Home · Yesterday, 6:18 PM</small></span>
+          <span className="activity-fare">₹142</span>
+        </article>
+      </section>
+      <PrimaryButton className="activity-ride-button" onClick={() => onNavigate("plan")}>Plan a new ride <span>→</span></PrimaryButton>
+      <BottomNav active="activity" onNavigate={onNavigate} />
+    </main>
+  );
+}
+
+function Toast({ message, onClose }) {
+  if (!message) return null;
+  return <div className="toast" role="status"><span>{message}</span><button aria-label="Dismiss notification" onClick={onClose}><Icon name="close" size={18} /></button></div>;
+}
+
+export default function App() {
+  const [auth, setAuth] = useState({ checking: true, token: null, profile: null });
+  const [route, setRoute] = useState(() => normalizePath(window.location.pathname));
+  const [screen, setScreen] = useState(() => SCREEN_BY_PATH[normalizePath(window.location.pathname)] || "home");
+  const [destination, setDestination] = useState("");
+  const [pickup, setPickup] = useState("Current location");
+  const [stops, setStops] = useState([]);
+  const [selectedRide, setSelectedRide] = useState("auto");
+  const [payment, setPayment] = useState("UPI");
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [toastMessage, setToastMessage] = useState("");
+  const [legalPage, setLegalPage] = useState(() => LEGAL_BY_PATH[normalizePath(window.location.pathname)] || null);
+  const legalReturnPath = useRef("/login");
+
+  function navigateToPath(path, { replace = false } = {}) {
+    const historyMethod = replace ? "replaceState" : "pushState";
+    if (window.location.pathname !== path) {
+      window.history[historyMethod]({ rideX: true }, "", path);
+    }
+
+    setRoute(path);
+    setLegalPage(LEGAL_BY_PATH[path] || null);
+    if (SCREEN_BY_PATH[path]) {
+      setScreen(SCREEN_BY_PATH[path]);
+    }
+  }
+
+  function navigateScreen(target, options) {
+    navigateToPath(PATH_BY_SCREEN[target] || PATH_BY_SCREEN.home, options);
+  }
+
+  function openLegalPage(type, options = {}) {
+    if (!legalPage) {
+      legalReturnPath.current = route;
+    }
+    navigateToPath(type === "privacy" ? "/privacy" : "/terms", options);
+  }
+
+  function returnFromLegal() {
+    const fallback = auth.token ? PATH_BY_SCREEN.home : "/login";
+    navigateToPath(legalReturnPath.current || fallback, { replace: true });
+  }
+
+  useEffect(() => {
+    let active = true;
+    const stored = readSession();
+    if (!stored) {
+      setAuth({ checking: false, token: null, profile: null });
+      return () => { active = false; };
+    }
+
+    setAuth({ checking: true, token: stored.token, profile: stored.user || null });
+    if (LEGAL_BY_PATH[route]) {
+      legalReturnPath.current = PATH_BY_SCREEN.home;
+    }
+    getMyProfile(stored.token)
+      .then(({ user }) => {
+        if (!active) return;
+        saveSession(stored.token, user);
+        setAuth({ checking: false, token: stored.token, profile: user });
+      })
+      .catch((error) => {
+        if (!active) return;
+        if (error.status === 401) {
+          localStorage.removeItem(SESSION_KEY);
+          setAuth({ checking: false, token: null, profile: null });
+          return;
+        }
+        setAuth({ checking: false, token: stored.token, profile: stored.user || null });
+        setToastMessage("Couldn't refresh your profile. Check that the services are running.");
+      });
+
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    function syncRouteFromLocation() {
+      const path = normalizePath(window.location.pathname);
+      if (path !== window.location.pathname) {
+        window.history.replaceState({ rideX: true }, "", path);
+      }
+      setRoute(path);
+      setLegalPage(LEGAL_BY_PATH[path] || null);
+      if (SCREEN_BY_PATH[path]) {
+        setScreen(SCREEN_BY_PATH[path]);
+      }
+    }
+
+    window.addEventListener("popstate", syncRouteFromLocation);
+    return () => window.removeEventListener("popstate", syncRouteFromLocation);
+  }, []);
+
+  useEffect(() => {
+    if (auth.checking) return;
+
+    let redirect = null;
+    if (auth.token && (route === "/login" || !VALID_PATHS.has(route))) {
+      redirect = PATH_BY_SCREEN.home;
+    } else if (!auth.token && SCREEN_BY_PATH[route]) {
+      redirect = "/login";
+    }
+
+    if (redirect) {
+      navigateToPath(redirect, { replace: true });
+    } else if (window.location.pathname !== route) {
+      window.history.replaceState({ rideX: true }, "", route);
+    }
+  }, [auth.checking, auth.token, route]);
+
+  useEffect(() => {
+    if (!toastMessage) return undefined;
+    const timer = setTimeout(() => setToastMessage(""), 3800);
+    return () => clearTimeout(timer);
+  }, [toastMessage]);
+
+  function notify(message) {
+    setToastMessage(message);
+  }
+
+  async function handleAuthenticated(token, authUser) {
+    saveSession(token, authUser);
+    setAuth({ checking: false, token, profile: authUser });
+    navigateScreen("home", { replace: true });
+    try {
+      const { user } = await getMyProfile(token);
+      saveSession(token, user);
+      setAuth({ checking: false, token, profile: user });
+    } catch (error) {
+      if (error.status === 401) {
+        localStorage.removeItem(SESSION_KEY);
+        setAuth({ checking: false, token: null, profile: null });
+        throw error;
+      }
+      notify("You're signed in. Your profile will load when the user service is available.");
+    }
+  }
+
+  async function handleLogout() {
+    const token = auth.token;
+    try {
+      await logout(token);
+    } catch (error) {
+      if (error.status !== 401) notify(error.message);
+    } finally {
+      localStorage.removeItem(SESSION_KEY);
+      setAuth({ checking: false, token: null, profile: null });
+      navigateToPath("/login", { replace: true });
+    }
+  }
+
+  async function handleProfileSave(changes) {
+    setProfileBusy(true);
+    try {
+      const { user } = await updateMyProfile(auth.token, changes);
+      saveSession(auth.token, user);
+      setAuth((current) => ({ ...current, profile: user }));
+      notify("Your profile has been updated.");
+    } finally {
+      setProfileBusy(false);
+    }
+  }
+
+  function openPlan(prefill = "") {
+    if (prefill) setDestination(prefill);
+    navigateScreen("plan");
+  }
+
+  function navigate(target) {
+    if (target === "plan") openPlan();
+    else navigateScreen(target);
+  }
+
+  function chooseDestination(place) {
+    setDestination(place);
+    navigateScreen("ride-selection");
+  }
+
+  function cancelRide() {
+    navigateScreen("home");
+    notify("Ride request cancelled.");
+  }
+
+  if (auth.checking) {
+    return <main className="loading-screen"><Brand /><span className="loading-spinner" /><p>Getting your RideX ready</p></main>;
+  }
+
+  if (!auth.token) {
+    return (
+      <>
+        <div hidden={Boolean(legalPage)}>
+          <AuthScreen onAuthenticated={handleAuthenticated} onOpenLegal={openLegalPage} />
+        </div>
+        {legalPage && <LegalPage type={legalPage} onBack={returnFromLegal} onSwitch={(type) => openLegalPage(type, { replace: true })} />}
+        <Toast message={toastMessage} onClose={() => setToastMessage("")} />
+      </>
+    );
+  }
+
+  let content;
+  switch (screen) {
+    case "plan":
+      content = <PlanScreen destination={destination} setDestination={setDestination} pickup={pickup} setPickup={setPickup} stops={stops} setStops={setStops} onBack={() => navigateScreen("home")} onChoose={chooseDestination} />;
+      break;
+    case "ride-selection":
+      content = <RideSelection selectedRide={selectedRide} setSelectedRide={setSelectedRide} destination={destination} payment={payment} setPayment={setPayment} onBack={() => navigateScreen("plan")} onBook={() => navigateScreen("searching")} notify={notify} />;
+      break;
+    case "searching":
+      content = <SearchingScreen selectedRide={selectedRide} onCancel={cancelRide} onFound={() => navigateScreen("driver-found")} />;
+      break;
+    case "driver-found":
+      content = <DriverFoundScreen onCancel={cancelRide} onStartTrip={() => navigateScreen("in-trip")} notify={notify} />;
+      break;
+    case "in-trip":
+      content = <TripScreen onEndTrip={() => navigateScreen("receipt")} notify={notify} />;
+      break;
+    case "receipt":
+      content = <ReceiptScreen onHome={() => { navigateScreen("home"); notify("You're all set. Thanks for riding with us!"); }} payment={payment} notify={notify} />;
+      break;
+    case "activity":
+      content = <ActivityScreen onNavigate={navigate} />;
+      break;
+    case "account":
+      content = <AccountScreen profile={auth.profile} onSave={handleProfileSave} onLogout={handleLogout} onNavigate={navigate} onOpenLegal={openLegalPage} busy={profileBusy} />;
+      break;
+    default:
+      content = <HomeScreen profile={auth.profile} onNavigate={navigate} onStartPlan={openPlan} setRideType={setSelectedRide} />;
+  }
+
+  return (
+    <div className="app-shell">
+      <div hidden={Boolean(legalPage)}>{content}</div>
+      {legalPage && <LegalPage type={legalPage} onBack={returnFromLegal} onSwitch={(type) => openLegalPage(type, { replace: true })} />}
+      <Toast message={toastMessage} onClose={() => setToastMessage("")} />
+    </div>
+  );
+}
