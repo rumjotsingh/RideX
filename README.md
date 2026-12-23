@@ -19,6 +19,18 @@ MongoDB, Redis, and RabbitMQ are available on the ports configured in `.env`. Ra
 
 The frontend workspaces live in `apps/rider-web` and `apps/driver-web`. Backend workspaces live in `services/`; the API gateway provides OTP authentication, and the user service provides authenticated profile endpoints.
 
+Run the rider demo with the API gateway and user service running in separate terminals:
+
+```sh
+npm run --workspace @uber-clone/api-gateway start
+npm run --workspace @uber-clone/user-service start
+npm run --workspace @uber-clone/rider-web dev
+```
+
+The rider app defaults to the gateway at `http://localhost:3000` and user service at `http://localhost:3001`. Override these with `VITE_API_GATEWAY_URL` and `VITE_USER_SERVICE_URL` if needed.
+
+The rider SPA supports direct routes for `/login`, `/home`, `/plan`, `/rides`, `/searching`, `/driver-found`, `/trip`, `/receipt`, `/activity`, `/profile`, `/terms`, and `/privacy`. Profile and ride routes require an active session and otherwise return to `/login`.
+
 The API gateway exposes `POST /auth/send-otp` with `{"phone":"+14155552671"}`, `POST /auth/verify-otp` with `{"phone":"+14155552671","otp":"123456"}`, and `POST /auth/logout` with an `Authorization: Bearer <token>` header. OTPs and seven-day bearer sessions are stored in Redis. OTPs expire after five minutes, resend is limited to once per minute for each phone number, and codes allow five attempts. For development, the send endpoint returns the OTP in JSON and prints it to the gateway console; do not expose OTPs this way in production.
 
 Start the user service with `npm run --workspace @uber-clone/user-service start`. Its authenticated profile endpoints are available at `http://localhost:3001/users/me` and use the same bearer token:
