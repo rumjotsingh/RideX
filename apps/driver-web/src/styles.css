@@ -56,14 +56,24 @@ h1 { margin-bottom: 0; font-family: "Manrope", sans-serif; font-size: clamp(30px
 .phone-input > span { padding-right: 12px; border-right: 1px solid #e3e5e9; color: #555b66; font-size: 14px; font-weight: 700; }
 .phone-input input { width: 100%; height: 100%; padding: 0 0 0 12px; border: 0; outline: 0; background: transparent; font-size: 14px; }
 .login-note { margin: 14px 0 0; color: #888d97; font-size: 12px; text-align: center; }
+.login-back { display: block; margin: 12px auto 0; padding: 6px; font-size: 13px; }
+.form-error { margin: 14px 0 0; color: #bd2929; font-size: 13px; line-height: 1.4; }
 
 /* Verification */
 .verification-page { min-height: calc(100vh - 82px); display: flex; flex-direction: column; padding: 0 0 34px; }
 .brand-header { padding-top: 24px; }
-.verification-content { width: min(100%, 680px); margin: auto; padding: 48px 0 44px; }
+.verification-content { width: 100%; max-width: 680px; min-width: 0; margin: auto; padding: 48px 0 44px; }
 .verification-content .eyebrow { color: #858a95; }
 .verification-content h1 { font-size: clamp(40px, 5vw, 62px); line-height: 1.08; letter-spacing: -2.7px; }
 .verification-content .intro { margin: 16px 0 28px; font-size: 18px; }
+.profile-fields { width: 100%; min-width: 0; margin: 0 0 25px; padding: 19px; overflow: hidden; border: 1px solid var(--line); border-radius: 17px; }
+.profile-fields h2 { margin: 0 0 12px; font-size: 14px; letter-spacing: -.2px; }
+.profile-fields h2:not(:first-child) { margin-top: 20px; }
+.profile-name-fields, .vehicle-fields { display: grid; width: 100%; min-width: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
+.profile-fields label { display: grid; min-width: 0; gap: 6px; color: #686e79; font-size: 11px; font-weight: 700; }
+.profile-fields input { display: block; width: 100%; max-width: 100%; min-width: 0; height: 39px; padding: 0 10px; border: 1px solid #e1e3e8; border-radius: 9px; color: var(--ink); background: #fff; font-size: 13px; }
+.profile-fields input::placeholder { color: #a4a8b1; }
+.registration-field { grid-column: 1 / -1; }
 .document-list { display: grid; gap: 12px; }
 .document-row { min-height: 78px; display: flex; align-items: center; gap: 14px; padding: 12px 19px; border: 1px solid transparent; border-radius: 17px; background: #f0f1f5; cursor: pointer; transition: border-color .15s, background .15s; }
 .document-row:hover { border-color: #b7c0ff; }
@@ -220,6 +230,9 @@ h1 { margin-bottom: 0; font-family: "Manrope", sans-serif; font-size: clamp(30px
   .verification-content { padding: 44px 0 28px; }
   .verification-content h1 { font-size: clamp(39px, 10vw, 52px); }
   .verification-content .intro { font-size: 16px; }
+  .profile-fields { padding: 15px; }
+  .profile-name-fields, .vehicle-fields { gap: 9px; }
+  .profile-fields input { font-size: 12px; }
   .document-row { min-height: 70px; padding: 10px 13px; gap: 10px; }
   .document-icon { width: 28px; height: 28px; font-size: 13px; }
   .document-name { font-size: 13px; }
@@ -263,6 +276,11 @@ h1 { margin-bottom: 0; font-family: "Manrope", sans-serif; font-size: clamp(30px
   .recent-trips { padding: 18px 16px; }
   .recent-trips > div { font-size: 12px; }
   .toast { right: 14px; bottom: 14px; }
+}
+
+@media (max-width: 520px) {
+  .profile-name-fields, .vehicle-fields { grid-template-columns: minmax(0, 1fr); }
+  .registration-field { grid-column: auto; }
 }
 
 @media (max-width: 380px) {
