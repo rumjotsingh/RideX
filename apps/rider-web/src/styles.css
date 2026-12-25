@@ -18,6 +18,7 @@
   --radius-button: 16px;
   --radius-card: 18px;
   --radius-sheet: 28px;
+  --site-header-height: 72px;
 }
 
 * {
@@ -82,6 +83,62 @@ button:not(:disabled) {
 
 .brand-inverse span {
   color: var(--highlight);
+}
+
+.site-header {
+  position: sticky;
+  z-index: 20;
+  top: 0;
+  display: flex;
+  width: 100%;
+  height: var(--site-header-height);
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 0 max(22px, calc((100vw - 1200px) / 2));
+  border-bottom: 1px solid rgba(228, 230, 235, .85);
+  background: rgba(255, 255, 255, .94);
+  box-shadow: 0 8px 24px rgba(16, 19, 26, .035);
+  backdrop-filter: blur(16px);
+}
+
+.site-brand {
+  flex: 0 0 auto;
+  text-decoration: none;
+}
+
+.site-nav {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.site-nav-link {
+  min-height: 42px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 800;
+  transition: color .16s ease, background .16s ease;
+}
+
+.site-nav-link:hover,
+.site-nav-link-active {
+  background: #eff1ff;
+  color: var(--primary);
+}
+
+.site-nav-link:disabled {
+  opacity: .55;
+}
+
+.site-role {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 800;
 }
 
 .button {
@@ -537,7 +594,7 @@ button:not(:disabled) {
 
 .app-shell {
   min-height: 100dvh;
-  overflow: hidden;
+  overflow: visible;
   background: #fff;
 }
 
@@ -2216,10 +2273,8 @@ button:not(:disabled) {
 }
 
 .legal-page {
-  position: fixed;
-  z-index: 15;
-  inset: 0;
-  min-height: 100dvh;
+  position: relative;
+  min-height: calc(100dvh - var(--site-header-height));
   overflow-y: auto;
   padding: 0 34px 35px;
   background: #f7f8fa;
@@ -2228,7 +2283,7 @@ button:not(:disabled) {
 .legal-header {
   position: sticky;
   z-index: 4;
-  top: 0;
+  top: var(--site-header-height);
   display: flex;
   width: min(1120px, 100%);
   min-height: 78px;
@@ -2690,6 +2745,8 @@ button:not(:disabled) {
     bottom: 28px;
     left: 28px;
     width: min(560px, calc(100% - 56px));
+    padding-right: 28px;
+    padding-left: 28px;
     border-radius: var(--radius-sheet);
   }
 
@@ -3021,7 +3078,15 @@ button:not(:disabled) {
   }
 
   .status-sheet {
-    min-height: 360px;
+    min-height: 0;
+    max-height: min(58dvh, 430px);
+    padding-top: 14px;
+  }
+
+  .status-orbit {
+    width: 52px;
+    height: 52px;
+    margin: 8px 0 14px;
   }
 
   .status-sheet h1 {
@@ -3029,7 +3094,13 @@ button:not(:disabled) {
   }
 
   .status-subtitle {
+    margin: 7px 0 12px;
     font-size: 11px;
+  }
+
+  .status-sheet .cancel-button {
+    min-height: 46px;
+    margin-top: 6px;
   }
 
   .driver-sheet {
@@ -3296,5 +3367,87 @@ button:not(:disabled) {
     animation-duration: .01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: .01ms !important;
+  }
+}
+
+.loading-screen,
+.auth-page,
+.auth-story,
+.auth-card,
+.home-screen,
+.plan-page,
+.ride-screen,
+.receipt-page,
+.utility-page,
+.legal-page {
+  min-height: calc(100dvh - var(--site-header-height));
+}
+
+.receipt-topline {
+  justify-content: flex-end;
+}
+
+.utility-page {
+  padding-bottom: 34px;
+}
+
+@media (max-width: 760px) {
+  .site-header {
+    gap: 10px;
+    padding-right: 14px;
+    padding-left: 14px;
+  }
+
+  .site-header .brand {
+    font-size: 22px;
+  }
+
+  .site-nav {
+    gap: 0;
+  }
+
+  .site-nav-link {
+    min-height: 38px;
+    padding: 0 9px;
+    font-size: 11px;
+  }
+
+  .site-role {
+    display: none;
+  }
+
+  .auth-page {
+    min-height: calc(100dvh - var(--site-header-height));
+  }
+
+  .auth-story {
+    min-height: calc((100dvh - var(--site-header-height)) * .53);
+    flex: 0 0 calc((100dvh - var(--site-header-height)) * .53);
+  }
+
+  .auth-card {
+    min-height: calc((100dvh - var(--site-header-height)) * .47);
+    flex: 1;
+  }
+
+  .utility-page {
+    padding-bottom: 32px;
+  }
+}
+
+@media (max-width: 380px) {
+  .site-header {
+    gap: 5px;
+    padding-right: 10px;
+    padding-left: 10px;
+  }
+
+  .site-header .brand {
+    font-size: 20px;
+  }
+
+  .site-nav-link {
+    padding: 0 7px;
+    font-size: 10px;
   }
 }

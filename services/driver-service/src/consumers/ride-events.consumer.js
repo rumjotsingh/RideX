@@ -51,7 +51,8 @@ export function registerRideEventsConsumer(rabbit) {
               activeRideId: null,
               isAvailable: { $ifNull: ["$isOnline", false] }
             }
-          }]
+          }],
+          { updatePipeline: true }
         );
       }
     }

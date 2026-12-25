@@ -32,6 +32,47 @@ function screenForPath(path) {
   return SCREEN_BY_PATH[path] || "login";
 }
 
+function AppHeader({ screen, online, signedIn, onNavigate }) {
+  const items = signedIn
+    ? [
+        ["dashboard", "Dashboard"],
+        ["earnings", "Earnings"],
+        ["verification", "Profile"]
+      ]
+    : [["login", "Sign in"]];
+
+  return (
+    <header className="app-header">
+      <a
+        className="brand"
+        href={signedIn ? PATH_BY_SCREEN.dashboard : PATH_BY_SCREEN.login}
+        onClick={(event) => {
+          event.preventDefault();
+          onNavigate(signedIn ? "dashboard" : "login");
+        }}
+      >
+        Ride<span>X</span> <small>Driver</small>
+      </a>
+      <nav className="header-nav" aria-label="Driver navigation">
+        {items.map(([key, label]) => (
+          <button
+            aria-current={screen === key ? "page" : undefined}
+            className={screen === key ? "header-nav-link header-nav-link-active" : "header-nav-link"}
+            key={key}
+            onClick={() => onNavigate(key)}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+      <span className={`header-status ${signedIn ? (online ? "header-status-online" : "") : ""}`}>
+        <span aria-hidden="true" />
+        {signedIn ? (online ? "Online" : "Driver account") : "Driver portal"}
+      </span>
+    </header>
+  );
+}
+
 const INITIAL_DOCUMENTS = [
   { id: "licence", apiKey: "drivingLicense", label: "Driving licence", file: "" },
   { id: "registration", apiKey: "vehicleRegistration", label: "Vehicle registration (RC)", file: "" },
@@ -83,21 +124,27 @@ function App() {
   const [demoOtp, setDemoOtp] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
+  const [profileLoading, setProfileLoading] = useState(() => Boolean(session?.token));
   const [pin, setPin] = useState("");
   const [message, setMessage] = useState("");
   const [online, setOnline] = useState(false);
+  const [available, setAvailable] = useState(false);
+  const [availabilityBusy, setAvailabilityBusy] = useState(false);
   const [currentLocation, setCurrentLocation] = useState(null);
   const [rideBusy, setRideBusy] = useState(false);
   const [sosOpen, setSosOpen] = useState(false);
   const socketRef = useRef(null);
   const rideRef = useRef(currentRide);
   const currentLocationRef = useRef(currentLocation);
-  const availabilityRef = useRef(online);
+  const availabilityRef = useRef(available);
+  const onlineRef = useRef(online);
+  const availabilityRequestRef = useRef(false);
   const token = session?.token;
   const canSubmit = documents.every((document) => document.file);
   rideRef.current = currentRide;
   currentLocationRef.current = currentLocation;
-  availabilityRef.current = online;
+  availabilityRef.current = available;
+  onlineRef.current = online;
 
   useEffect(() => {
     if (!getRideId(currentRide)) {
@@ -132,16 +179,19 @@ function App() {
 
   useEffect(() => {
     if (!token) {
+      setProfileLoading(false);
       if (screen !== "login") setScreen("login", true);
       return undefined;
     }
 
     let active = true;
+    setProfileLoading(true);
     getDriverProfile(token)
       .then(({ driver }) => {
         if (!active) return;
         setDriverProfile(driver);
-        setOnline(driver.isAvailable);
+        setOnline(typeof driver.isOnline === "boolean" ? driver.isOnline : driver.isAvailable);
+        setAvailable(driver.isAvailable);
         if (Number.isFinite(driver.location?.latitude) && Number.isFinite(driver.location?.longitude)) {
           setCurrentLocation({
             latitude: driver.location.latitude,
@@ -171,6 +221,9 @@ function App() {
         } else {
           showMessage(error.message);
         }
+      })
+      .finally(() => {
+        if (active) setProfileLoading(false);
       });
 
     return () => { active = false; };
@@ -226,6 +279,7 @@ function App() {
     const handleRideAccepted = (event) => {
       if (!rideRef.current || !matchesCurrentRide(event)) return;
       const updatedRide = event?.ride || event?.data?.ride || event?.data || event;
+      setAvailable(false);
       setCurrentRide((ride) => ({ ...ride, ...updatedRide, status: getRideStatus(event) || "accepted" }));
       setRouteOrigin(currentLocationRef.current);
       setScreen("pickup");
@@ -241,6 +295,7 @@ function App() {
         rideRef.current = null;
         setCurrentRide(null);
         setRouteOrigin(null);
+        setAvailable(onlineRef.current);
         setScreen("dashboard");
         showMessage("Another driver accepted this ride.");
       }
@@ -253,6 +308,7 @@ function App() {
         rideRef.current = null;
         setCurrentRide(null);
         setRouteOrigin(null);
+        setAvailable(onlineRef.current);
         setScreen("dashboard");
         showMessage(status === "expired" ? "This ride request expired." : "The ride was cancelled.");
       }
@@ -290,9 +346,9 @@ function App() {
 
   useEffect(() => {
     if (token && socketRef.current?.connected) {
-      socketRef.current.emit("driver:availability:update", { isAvailable: online });
+      socketRef.current.emit("driver:availability:update", { isAvailable: available });
     }
-  }, [token, online]);
+  }, [token, available]);
 
   function showMessage(text) {
     setMessage(text);
@@ -357,15 +413,31 @@ function App() {
     }
   }
 
-  async function changeAvailability(isAvailable) {
-    if (!token) return false;
+  async function changeAvailability(targetOnline) {
+    if (!token || availabilityRequestRef.current) return false;
+    availabilityRequestRef.current = true;
+    setAvailabilityBusy(true);
     try {
-      const { driver } = await updateDriverAvailability(token, isAvailable);
-      setOnline(driver.isAvailable);
+      const { driver } = await updateDriverAvailability(token, targetOnline);
+      if (typeof driver?.isAvailable !== "boolean") {
+        throw new Error("Driver service returned an invalid availability status.");
+      }
+      const confirmedOnline = typeof driver.isOnline === "boolean" ? driver.isOnline : targetOnline;
+      setOnline(confirmedOnline);
+      setAvailable(driver.isAvailable);
+      if (confirmedOnline !== targetOnline) {
+        showMessage(targetOnline
+          ? "The driver service did not confirm that you went online."
+          : "The driver service did not confirm that you went offline.");
+        return false;
+      }
       return true;
     } catch (error) {
       showMessage(error.message);
       return false;
+    } finally {
+      availabilityRequestRef.current = false;
+      setAvailabilityBusy(false);
     }
   }
 
@@ -377,6 +449,7 @@ function App() {
     try {
       const result = await acceptRide(token, rideId);
       const acceptedRide = result?.ride || result?.data?.ride || result?.data || result || {};
+      setAvailable(false);
       setCurrentRide((ride) => ({ ...ride, ...acceptedRide, status: getRideStatus(result) || "accepted" }));
       setRouteOrigin(currentLocationRef.current);
       setScreen("pickup");
@@ -445,6 +518,12 @@ function App() {
     setCurrentRide(null);
     setRouteOrigin(null);
     setScreen("earnings");
+    getDriverProfile(token)
+      .then(({ driver }) => {
+        setOnline(typeof driver.isOnline === "boolean" ? driver.isOnline : driver.isAvailable);
+        setAvailable(driver.isAvailable);
+      })
+      .catch((error) => showMessage(`Driver status refresh failed: ${error.message}`));
   }
 
   function screenContent() {
@@ -458,7 +537,6 @@ function App() {
         return (
           <main className="page login-page">
             <section className="login-card">
-              <a className="brand login-brand" href={PATH_BY_SCREEN.login}>Ride<span>X</span> <small>Driver</small></a>
               <span className="login-mark" aria-hidden="true">R</span>
               <p className="eyebrow">WELCOME TO RIDEX</p>
               {loginStep === "phone" ? (
@@ -498,7 +576,6 @@ function App() {
       case "verification":
         return (
           <main className="page verification-page">
-            <header className="brand-header"><a className="brand" href="#" onClick={(event) => event.preventDefault()}>Ride<span>X</span> <small>Driver</small></a></header>
             <section className="verification-content">
               <p className="eyebrow">DRIVER ONBOARDING</p>
               <h1>Start earning with<br className="desktop-break" /> your vehicle</h1>
@@ -556,19 +633,31 @@ function App() {
               <div className="earnings-ribbon">
                 <span>Today’s earnings</span><strong>₹640</strong>
               </div>
-              <div className="map-label"><span className="live-dot" /> {online ? "You are online" : "You are offline"}</div>
+              <div className="map-label"><span className="live-dot" /> {online ? available ? "You are online" : "Online · on a ride" : "You are offline"}</div>
             </div>
             <section className="dashboard-panel">
               <div className="panel-copy">
-                <p className="eyebrow">{online ? "READY FOR YOUR NEXT RIDE" : "YOUR DRIVER DASHBOARD"}</p>
+                <p className="eyebrow">{online ? available ? "READY FOR YOUR NEXT RIDE" : "ON AN ACTIVE RIDE" : "YOUR DRIVER DASHBOARD"}</p>
                 <h1>{online ? "You’re online" : "You are offline"}</h1>
-                <p className="muted">{online ? "You’re online. New ride requests will appear here." : "Go online to get ride requests."}</p>
+                <p className="muted">
+                  {online
+                    ? available
+                      ? "You’re online. New ride requests will appear here."
+                      : "You’re online. Ride requests will resume after your active ride ends."
+                    : "Go online to get ride requests."}
+                </p>
               </div>
               <button
                 className="button button-primary"
+                disabled={profileLoading || availabilityBusy}
                 onClick={async () => {
-                  if (await changeAvailability(!online)) {
-                    showMessage(online ? "You’re offline." : "You’re online and ready for ride requests.");
+                  const targetOnline = !online;
+                  if (await changeAvailability(targetOnline)) {
+                    showMessage(targetOnline
+                      ? available
+                        ? "You’re online and ready for ride requests."
+                        : "You’re online. Ride requests will resume after your active ride ends."
+                      : "You’re offline.");
                   }
                 }}
               >
@@ -773,9 +862,7 @@ function App() {
               <div><span>Bus Stand to Sector 25</span><strong>₹81</strong></div>
             </section>
             <div className="bottom-action">
-              <button className="button button-primary" onClick={async () => {
-                if (await changeAvailability(false)) setScreen("dashboard");
-              }}>Back to driving</button>
+              <button className="button button-primary" onClick={() => setScreen("dashboard")}>Back to driving</button>
             </div>
           </main>
         );
@@ -786,17 +873,7 @@ function App() {
 
   return (
     <div className={`app-shell screen-${screen}`}>
-      {screen !== "verification" && screen !== "login" && (
-        <header className="app-header">
-          <a className="brand" href={PATH_BY_SCREEN.dashboard} onClick={(event) => { event.preventDefault(); setScreen("dashboard"); }}>Ride<span>X</span> <small>Driver</small></a>
-          <div className="header-right">
-            {screen !== "request" && screen !== "pickup" && screen !== "pin" && screen !== "trip" && (
-              <button className="header-link" onClick={() => setScreen("earnings")}>Earnings</button>
-            )}
-            <button className="driver-avatar" aria-label="Driver profile" onClick={() => screen === "dashboard" ? setScreen("verification") : showMessage("Driver profile")}>R</button>
-          </div>
-        </header>
-      )}
+      <AppHeader screen={screen} online={online} signedIn={Boolean(token)} onNavigate={setScreen} />
       {screenContent()}
       {message && <div className="toast" role="status">{message}</div>}
     </div>

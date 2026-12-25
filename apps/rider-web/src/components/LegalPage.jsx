@@ -134,7 +134,6 @@ export function LegalPage({ type, onBack, onSwitch }) {
       <header className="legal-header">
         <button className="round-button" onClick={onBack} aria-label="Go back to RideX"><span aria-hidden="true">←</span></button>
         <span className="legal-back-label">Back to RideX</span>
-        <span className="brand">Ride<span>X</span></span>
       </header>
 
       <div className="legal-content">

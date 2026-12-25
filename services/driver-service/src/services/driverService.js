@@ -10,6 +10,7 @@ function toDriverProfile(driver) {
     vehicle: driver.vehicle,
     documents: driver.documents,
     isVerified: driver.isVerified,
+    isOnline: driver.isOnline,
     isAvailable: driver.isAvailable,
     location: driver.location,
     createdAt: driver.createdAt,

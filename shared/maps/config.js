@@ -1,13 +1,13 @@
 const environment = import.meta.env;
 
 export const MAP_TILE_URL =
-  environment.VITE_MAP_TILE_URL || "https://tiles.openfreemap.org/styles/liberty";
+  environment.VITE_MAP_RASTER_TILE_URL || "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 export const PHOTON_URL =
   environment.VITE_PHOTON_URL || "https://photon.komoot.io/api/";
 export const OSRM_URL =
   (environment.VITE_OSRM_URL || "https://router.project-osrm.org/route/v1/driving").replace(/\/+$/, "");
 export const MAP_ATTRIBUTION =
-  '© <a href="https://www.openfreemap.org/">OpenFreeMap</a> · © <a href="https://www.openmaptiles.org/">OpenMapTiles</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>';
+  '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>';
 export const DEFAULT_MAP_CENTER = [28.4595, 77.0266];
 
 function photonFeatureToPlace(feature) {

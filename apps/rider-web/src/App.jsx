@@ -92,6 +92,54 @@ function Brand({ inverse = false }) {
   return <span className={`brand ${inverse ? "brand-inverse" : ""}`}>Ride<span>X</span></span>;
 }
 
+function SiteHeader({ auth, screen, legalPage, onNavigate, onOpenLegal, onSignIn }) {
+  const items = auth.token
+    ? [
+        { key: "home", label: "Home", action: () => onNavigate("home") },
+        { key: "activity", label: "Activity", action: () => onNavigate("activity") },
+        { key: "account", label: "Account", action: () => onNavigate("account") }
+      ]
+    : [
+        { key: "login", label: "Sign in", action: onSignIn },
+        { key: "terms", label: "Terms", action: () => onOpenLegal("terms") },
+        { key: "privacy", label: "Privacy", action: () => onOpenLegal("privacy") }
+      ];
+  const activeScreen = ["plan", "ride-selection", "searching", "driver-found", "in-trip", "receipt"].includes(screen)
+    ? "home"
+    : screen;
+  const activeKey = auth.token ? activeScreen : legalPage || "login";
+
+  return (
+    <header className="site-header">
+      <a
+        className="site-brand"
+        href={auth.token ? PATH_BY_SCREEN.home : "/login"}
+        onClick={(event) => {
+          event.preventDefault();
+          auth.token ? onNavigate("home") : onSignIn();
+        }}
+        aria-label="RideX home"
+      >
+        <Brand />
+      </a>
+      <nav className="site-nav" aria-label="Main navigation">
+        {items.map(({ key, label, action }) => (
+          <button
+            aria-current={activeKey === key ? "page" : undefined}
+            className={`site-nav-link ${activeKey === key ? "site-nav-link-active" : ""}`}
+            disabled={auth.checking && key === "login"}
+            key={key}
+            onClick={action}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+      {auth.token && <span className="site-role">Rider</span>}
+    </header>
+  );
+}
+
 function PrimaryButton({ children, onClick, disabled = false, secondary = false, className = "", type = "button" }) {
   return (
     <button
@@ -172,7 +220,6 @@ function AuthScreen({ onAuthenticated, onOpenLegal }) {
   return (
     <main className="auth-page">
       <section className="auth-story">
-        <div className="auth-brand"><Brand inverse /></div>
         <div className="auth-copy">
           <p className="eyebrow">YOUR NEXT RIDE STARTS HERE</p>
           <h1>Your city,<br />one tap away.</h1>
@@ -184,7 +231,6 @@ function AuthScreen({ onAuthenticated, onOpenLegal }) {
 
       <section className="auth-card">
         <div className="auth-form-wrap">
-          <div className="auth-mobile-brand"><Brand /></div>
           {step === "phone" ? (
             <>
               <p className="eyebrow auth-eyebrow">WELCOME TO RIDEX</p>
@@ -252,32 +298,7 @@ function AuthScreen({ onAuthenticated, onOpenLegal }) {
   );
 }
 
-function BottomNav({ active, onNavigate }) {
-  return (
-    <nav className="bottom-nav" aria-label="Main navigation">
-      {[
-        ["home", "Home"],
-        ["activity", "Activity"],
-        ["user", "Account"]
-      ].map(([icon, label]) => {
-        const key = label.toLowerCase();
-        return (
-          <button
-            aria-current={active === key ? "page" : undefined}
-            className={active === key ? "nav-item active" : "nav-item"}
-            key={key}
-            onClick={() => onNavigate(key)}
-          >
-            <Icon name={icon} size={20} />
-            <span>{label}</span>
-          </button>
-        );
-      })}
-    </nav>
-  );
-}
-
-function MapHeader({ onAccount, brand = false, back, right }) {
+function MapHeader({ onAccount, back, right }) {
   return (
     <header className="map-header">
       {back ? (
@@ -285,7 +306,6 @@ function MapHeader({ onAccount, brand = false, back, right }) {
       ) : (
         <button className="round-button menu-button" onClick={onAccount} aria-label="Open account"><Icon name="menu" /></button>
       )}
-      {brand && <Brand inverse />}
       {right}
     </header>
   );
@@ -295,7 +315,7 @@ function HomeScreen({ profile, onNavigate, onStartPlan, setRideType, currentLoca
   return (
     <main className="home-screen">
       <RideMap className="rider-home-map" currentLocation={currentLocation} />
-      <MapHeader onAccount={() => onNavigate("account")} brand />
+      <MapHeader onAccount={() => onNavigate("account")} />
       <section className="home-sheet">
         <div className="sheet-handle" />
         <p className="eyebrow home-eyebrow">MONDAY, YOUR WAY</p>
@@ -322,7 +342,6 @@ function HomeScreen({ profile, onNavigate, onStartPlan, setRideType, currentLoca
           <span className="saved-place-copy"><strong>Home</strong><small>Green Park, Sector 12</small></span>
           <Icon name="chevron" size={19} />
         </button>
-        <BottomNav active="home" onNavigate={onNavigate} />
       </section>
     </main>
   );
@@ -333,7 +352,6 @@ function ScreenHeader({ title, onBack, tag }) {
     <header className="screen-header">
       <button className="round-button" onClick={onBack} aria-label="Go back"><Icon name="back" /></button>
       <div><h1>{title}</h1>{tag && <span>{tag}</span>}</div>
-      <Brand />
     </header>
   );
 }
@@ -535,7 +553,7 @@ function SearchingScreen({ selectedRide, ride, pickupPlace, destinationPlace, on
   return (
     <main className="ride-screen full-map-screen">
       <RideMap className="map-canvas" pickup={ride?.pickup || pickupPlace} destination={ride?.dropoff || destinationPlace} />
-      <MapHeader back={onCancel} right={<span className="map-brand-chip">Ride<span>X</span></span>} />
+      <MapHeader back={onCancel} right={<span className="arrival-chip">Looking nearby</span>} />
       <section className="status-sheet">
         <div className="sheet-handle" />
         <span className="status-orbit"><span /></span>
@@ -639,7 +657,7 @@ function ReceiptScreen({ onHome, payment, notify }) {
 
   return (
     <main className="receipt-page">
-      <div className="receipt-topline"><Brand /><span className="receipt-check"><Icon name="check" size={20} /></span></div>
+      <div className="receipt-topline"><span className="receipt-check"><Icon name="check" size={20} /></span></div>
       <p className="eyebrow">RIDE COMPLETE</p>
       <h1>You have arrived</h1>
       <section className="fare-card">
@@ -708,7 +726,6 @@ function AccountScreen({ profile, onSave, onLogout, onNavigate, onOpenLegal, bus
     <main className="utility-page">
       <header className="utility-header">
         <div><p className="eyebrow">YOUR RIDEX</p><h1>Account</h1></div>
-        <Brand />
       </header>
       <section className="account-profile-card">
         <span className="profile-avatar">{profile?.firstName?.[0]?.toUpperCase() || "R"}</span>
@@ -739,7 +756,6 @@ function AccountScreen({ profile, onSave, onLogout, onNavigate, onOpenLegal, bus
         <button onClick={() => onOpenLegal("privacy")}>Privacy policy</button>
       </div>
       <p className="version-label">RideX Rider · Made for getting there</p>
-      <BottomNav active="account" onNavigate={onNavigate} />
     </main>
   );
 }
@@ -749,7 +765,6 @@ function ActivityScreen({ onNavigate }) {
     <main className="utility-page">
       <header className="utility-header">
         <div><p className="eyebrow">YOUR JOURNEYS</p><h1>Activity</h1></div>
-        <Brand />
       </header>
       <div className="activity-intro"><span className="activity-illustration"><Icon name="activity" size={34} /></span><h2>Every ride has a story.</h2><p>Your recent trips will show up here.</p></div>
       <section className="activity-list">
@@ -766,7 +781,6 @@ function ActivityScreen({ onNavigate }) {
         </article>
       </section>
       <PrimaryButton className="activity-ride-button" onClick={() => onNavigate("plan")}>Plan a new ride <span>→</span></PrimaryButton>
-      <BottomNav active="activity" onNavigate={onNavigate} />
     </main>
   );
 }
@@ -1116,19 +1130,36 @@ export default function App() {
     }
   }
 
+  const siteHeader = (
+    <SiteHeader
+      auth={auth}
+      screen={screen}
+      legalPage={legalPage}
+      onNavigate={navigate}
+      onOpenLegal={openLegalPage}
+      onSignIn={() => navigateToPath("/login", { replace: true })}
+    />
+  );
+
   if (auth.checking) {
-    return <main className="loading-screen"><Brand /><span className="loading-spinner" /><p>Getting your RideX ready</p></main>;
+    return (
+      <div className="app-shell">
+        {siteHeader}
+        <main className="loading-screen"><span className="loading-spinner" /><p>Getting your RideX ready</p></main>
+      </div>
+    );
   }
 
   if (!auth.token) {
     return (
-      <>
+      <div className="app-shell">
+        {siteHeader}
         <div hidden={Boolean(legalPage)}>
           <AuthScreen onAuthenticated={handleAuthenticated} onOpenLegal={openLegalPage} />
         </div>
         {legalPage && <LegalPage type={legalPage} onBack={returnFromLegal} onSwitch={(type) => openLegalPage(type, { replace: true })} />}
         <Toast message={toastMessage} onClose={() => setToastMessage("")} />
-      </>
+      </div>
     );
   }
 
@@ -1183,6 +1214,7 @@ export default function App() {
 
   return (
     <div className="app-shell">
+      {siteHeader}
       <div hidden={Boolean(legalPage)}>{content}</div>
       {legalPage && <LegalPage type={legalPage} onBack={returnFromLegal} onSwitch={(type) => openLegalPage(type, { replace: true })} />}
       <Toast message={toastMessage} onClose={() => setToastMessage("")} />

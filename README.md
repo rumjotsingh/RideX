@@ -21,9 +21,9 @@ The frontend workspaces live in `apps/rider-web` and `apps/driver-web`. Backend 
 
 ## Maps
 
-The rider and driver apps use Leaflet and React Leaflet with OpenFreeMap's public Liberty style (OpenStreetMap data), Photon for autocomplete and reverse geocoding, and OSRM for route geometry, distance, and duration. Endpoints are centralized in `shared/maps/config.js` and can be overridden with `VITE_MAP_TILE_URL`, `VITE_PHOTON_URL`, and `VITE_OSRM_URL` in the root `.env`. Both Vite apps load that root environment file.
+The rider and driver apps use Leaflet and React Leaflet with OpenStreetMap raster tiles, Photon for autocomplete and reverse geocoding, and OSRM for route geometry, distance, and duration. Endpoints are centralized in `shared/maps/config.js` and can be overridden with `VITE_MAP_RASTER_TILE_URL` (an XYZ tile URL), `VITE_PHOTON_URL`, and `VITE_OSRM_URL` in the root `.env`. Both Vite apps load that root environment file.
 
-No map API key or billing account is needed. The public Photon and OSRM endpoints are community services with fair-use limits and no production availability guarantee; use appropriate hosted/self-hosted endpoints for production traffic. The driver's "Navigate" actions only open a normal Google Maps directions URL and do not load or call Google Maps APIs.
+No map API key or billing account is needed. The public OpenStreetMap tile server, Photon, and OSRM endpoints are community services with fair-use limits and no production availability guarantee; use appropriate hosted/self-hosted endpoints for production traffic. The driver's "Navigate" actions only open a normal Google Maps directions URL and do not load or call Google Maps APIs.
 
 To run only the rider demo, start the API gateway, user service, and rider web app in separate terminals:
 

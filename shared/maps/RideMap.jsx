@@ -1,9 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as L from "leaflet";
-import { MapContainer, Marker, Polyline, useMap, useMapEvents } from "react-leaflet";
-import { maplibreGL } from "./openFreeMap.js";
+import { MapContainer, Marker, Polyline, TileLayer, useMap, useMapEvents } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
-import "maplibre-gl/dist/maplibre-gl.css";
 import {
   DEFAULT_MAP_CENTER,
   fetchOsrmRoute,
@@ -30,6 +28,20 @@ const driverIcon = L.divIcon({
   iconAnchor: [13, 13]
 });
 
+function RasterMapLayer({ tileEventHandlers }) {
+  return (
+    <TileLayer
+      url={MAP_TILE_URL}
+      attribution={MAP_ATTRIBUTION}
+      maxZoom={19}
+      updateWhenIdle
+      updateWhenZooming={false}
+      keepBuffer={2}
+      eventHandlers={tileEventHandlers}
+    />
+  );
+}
+
 function toPoint(place) {
   if (!place) return null;
   const latitude = Number(place.latitude ?? place.lat);
@@ -45,32 +57,6 @@ function toPoint(place) {
     return null;
   }
   return [latitude, longitude];
-}
-
-function OpenFreeMapLayer({ onReady, onError }) {
-  const map = useMap();
-  const callbacks = useRef({ onReady, onError });
-  callbacks.current = { onReady, onError };
-
-  useEffect(() => {
-    const layer = maplibreGL({ style: MAP_TILE_URL }).addTo(map);
-    const maplibreMap = layer.getMaplibreMap();
-    const handleLoad = () => callbacks.current.onReady();
-    const handleError = (event) => {
-      if (event.error) callbacks.current.onError(event.error.message);
-    };
-    maplibreMap.on("load", handleLoad);
-    maplibreMap.on("error", handleError);
-    map.attributionControl.addAttribution(MAP_ATTRIBUTION);
-    return () => {
-      maplibreMap.off("load", handleLoad);
-      maplibreMap.off("error", handleError);
-      if (map.hasLayer(layer)) map.removeLayer(layer);
-      map.attributionControl.removeAttribution(MAP_ATTRIBUTION);
-    };
-  }, [map]);
-
-  return null;
 }
 
 function MapViewport({ pickup, destination, routeFrom, routeTo, driverLocation, currentLocation }) {
@@ -196,6 +182,7 @@ export function RideMap({
   const { route, loading, error } = useRoute(routeFrom, routeTo);
   const [tilesReady, setTilesReady] = useState(false);
   const [tileError, setTileError] = useState("");
+  const tileErrorsRef = useRef(0);
   const pickupPoint = toPoint(pickup);
   const destinationPoint = toPoint(destination);
   const driverPoint = toPoint(driverLocation);
@@ -206,6 +193,18 @@ export function RideMap({
     (!toPoint(routeFrom) || !toPoint(routeTo))
   );
   const initialCenter = pickupPoint || currentPoint || driverPoint || DEFAULT_MAP_CENTER;
+  const tileEventHandlers = useMemo(() => ({
+    loading: () => {
+      tileErrorsRef.current = 0;
+    },
+    tileerror: () => {
+      tileErrorsRef.current += 1;
+    },
+    load: () => {
+      setTilesReady(true);
+      setTileError(tileErrorsRef.current ? "Some map tiles could not be loaded." : "");
+    }
+  }), []);
 
   return (
     <div className={`ridex-map ${className}`}>
@@ -217,13 +216,7 @@ export function RideMap({
         scrollWheelZoom={false}
         className="ridex-map-canvas"
       >
-        <OpenFreeMapLayer
-          onReady={() => {
-            setTilesReady(true);
-            setTileError("");
-          }}
-          onError={setTileError}
-        />
+        <RasterMapLayer tileEventHandlers={tileEventHandlers} />
         <MapViewport
           pickup={pickup}
           destination={destination}
@@ -239,8 +232,8 @@ export function RideMap({
         {!driverPoint && currentPoint && <Marker position={currentPoint} icon={driverIcon} title="Your location" />}
         <RoutePolyline route={route} />
       </MapContainer>
-      {!tilesReady && !tileError && <div className="ridex-map-loading" role="status">Loading OpenFreeMap…</div>}
-      {tileError && <div className="ridex-map-error" role="alert">Map tiles failed to load: {tileError}</div>}
+      {!tilesReady && !tileError && <div className="ridex-map-loading" role="status">Loading map tiles…</div>}
+      {tileError && <div className="ridex-map-error" role="alert">{tileError}</div>}
       {(loading || error || route) && (
         <div className={`ridex-route-summary ${error ? "ridex-route-error" : ""}`} role={error ? "alert" : "status"}>
           {loading && "Calculating route…"}
