@@ -1,7 +1,7 @@
 export function createAuthenticate(authService) {
   return async function authenticate(req, res, next) {
     const authorization = req.get("authorization") ?? "";
-    const match = /^Bearer ([A-Za-z0-9_-]+)$/.exec(authorization);
+    const match = /^Bearer (\S{1,4096})$/.exec(authorization);
 
     if (!match) {
       return res.status(401).json({ error: "Authentication required" });

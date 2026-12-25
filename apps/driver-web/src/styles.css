@@ -93,6 +93,20 @@ h1 { margin-bottom: 0; font-family: "Manrope", sans-serif; font-size: clamp(30px
 .map-stage { position: relative; overflow: hidden; border-radius: 26px; background: #e9ece8; }
 .home-map { min-height: 350px; flex: 1; }
 .map-illustration, .map-illustration svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ridex-map { position: relative; isolation: isolate; width: 100%; height: 330px; overflow: hidden; border-radius: 18px; background: #e9ece8; }
+.ridex-map-canvas, .ridex-map .leaflet-container { width: 100%; height: 100%; background: #e9ece8; font: inherit; }
+.driver-dashboard-map, .driver-route-map { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; }
+.ridex-map-loading, .ridex-map-error, .ridex-route-summary, .ridex-map-hint { position: absolute; z-index: 500; padding: 8px 11px; border-radius: 10px; background: #fff; color: #333945; font-size: 12px; box-shadow: 0 2px 10px #11141b24; }
+.ridex-map-loading, .ridex-map-error { top: 12px; left: 12px; }
+.ridex-map-error, .ridex-route-error { color: #a52c2c; }
+.ridex-route-summary { bottom: 17px; left: 12px; }
+.ridex-map-hint { top: 12px; right: 12px; }
+.ridex-div-icon { border: 0; background: transparent; }
+.ridex-map-marker { display: block; width: 18px; height: 18px; border: 3px solid #fff; border-radius: 50%; box-shadow: 0 2px 7px #11141b66; }
+.ridex-map-marker-pickup { background: #a6d52c; }
+.ridex-map-marker-destination { border-radius: 4px; background: #10131b; }
+.ridex-map-marker-driver { width: 20px; height: 20px; background: #3158e8; }
+.ridex-map .leaflet-control-attribution { max-width: calc(100vw - 120px); font-size: 9px; }
 .map-route { fill: none; stroke: var(--blue); stroke-linecap: round; stroke-linejoin: round; stroke-width: 13; }
 .earnings-ribbon { position: absolute; z-index: 1; top: 20px; left: 22px; display: flex; align-items: center; justify-content: space-between; width: min(410px, calc(100% - 44px)); padding: 15px 20px; border-radius: 18px; background: var(--ink); color: #fff; box-shadow: 0 8px 26px #11141b20; }
 .earnings-ribbon span { font-size: 14px; }
@@ -150,6 +164,7 @@ h1 { margin-bottom: 0; font-family: "Manrope", sans-serif; font-size: clamp(30px
 .trip-panel .eyebrow { margin-bottom: 8px; }
 .trip-panel h1 { font-size: 29px; letter-spacing: -.8px; }
 .trip-panel .address { margin: 7px 0 18px; font-size: 15px; }
+.map-navigation-link { display: inline-flex; width: auto; margin: 0 0 14px; align-items: center; justify-content: center; text-decoration: none; }
 .quick-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
 .quick-actions button { min-height: 43px; border: 0; border-radius: 13px; background: #f0f1f5; color: var(--ink); font-weight: 700; }
 .quick-actions .cancel-action { color: #bd3838; }
