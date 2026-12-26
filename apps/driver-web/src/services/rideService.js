@@ -2,6 +2,10 @@ import { requestJson } from "./http.js";
 
 const API_URL = import.meta.env.VITE_API_GATEWAY_URL || "http://localhost:3000";
 
+export function getRideHistory(token) {
+  return requestJson(API_URL, "/rides/history", { token });
+}
+
 export function acceptRide(token, rideId) {
   return requestJson(API_URL, `/rides/${encodeURIComponent(rideId)}/accept`, {
     method: "POST",

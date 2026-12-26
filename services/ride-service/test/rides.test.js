@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { after, before, test } from "node:test";
+import { createAccessToken } from "../../../shared/auth/jwt.js";
 import { createApp } from "../src/server.js";
 import { createRideService } from "../src/services/rideService.js";
 
-const RIDER_TOKEN = "ride-rider-token";
-const DRIVER_TOKEN = "ride-driver-token";
-const OTHER_TOKEN = "ride-other-token";
+const JWT_SECRET = "ride-service-test-secret-with-32-characters";
 const RIDER_PHONE = "+919876543210";
 const DRIVER_PHONE = "+919876543211";
 const OTHER_PHONE = "+919876543212";
+const RIDER_TOKEN = createAccessToken(RIDER_PHONE, JWT_SECRET);
+const DRIVER_TOKEN = createAccessToken(DRIVER_PHONE, JWT_SECRET);
+const OTHER_TOKEN = createAccessToken(OTHER_PHONE, JWT_SECRET);
 const sessions = new Map([
   [RIDER_TOKEN, RIDER_PHONE],
   [DRIVER_TOKEN, DRIVER_PHONE],
@@ -26,6 +28,10 @@ function matches(record, query) {
       if (!expected.some((clause) => matches(record, clause))) return false;
     } else if (expected && typeof expected === "object" && "$in" in expected) {
       if (!expected.$in.includes(record[field])) return false;
+    } else if (expected && typeof expected === "object" && "$gt" in expected) {
+      if (!(record[field] > expected.$gt)) return false;
+    } else if (expected && typeof expected === "object" && "$lte" in expected) {
+      if (!(record[field] <= expected.$lte)) return false;
     } else if (record[field] !== expected) {
       return false;
     }
@@ -85,6 +91,7 @@ function makeSessionValues() {
 }
 
 before(async () => {
+  process.env.JWT_SECRET = JWT_SECRET;
   const sessionValues = makeSessionValues();
   const app = createApp({
     redisClient: { get: async (key) => sessionValues.get(key) ?? null },
@@ -120,8 +127,7 @@ async function createRide(token = RIDER_TOKEN) {
       pickup: { address: "Central Station", latitude: 30.7333, longitude: 76.7794 },
       dropoff: { address: "City Mall" },
       rideType: "auto",
-      estimatedFare: 86,
-      paymentMethod: "UPI"
+      distanceKm: 6.7
     }
   });
 }
@@ -139,6 +145,19 @@ test("ride routes require a valid session and validate requested rides", async (
     }
   });
   assert.equal(invalid.status, 400);
+
+  const clientControlledFare = await request("/", {
+    method: "POST",
+    body: {
+      pickup: { address: "Central Station" },
+      dropoff: { address: "City Mall" },
+      rideType: "auto",
+      distanceKm: 6.7,
+      estimatedFare: 1,
+      paymentMethod: "upi"
+    }
+  });
+  assert.equal(clientControlledFare.status, 400);
 });
 
 test("riders can create, retrieve, and view only their ride history", async () => {
@@ -147,7 +166,9 @@ test("riders can create, retrieve, and view only their ride history", async () =
   const { ride } = await created.json();
   assert.equal(ride.riderPhone, RIDER_PHONE);
   assert.equal(ride.status, "requested");
-  assert.equal(ride.estimatedFare, 86);
+  assert.equal(ride.distanceKm, 6.7);
+  assert.equal(ride.estimatedFare, 26.8);
+  assert.equal(ride.paymentMethod, "cash");
 
   const retrieved = await request(`/${ride._id}`);
   assert.equal(retrieved.status, 200);
@@ -179,6 +200,13 @@ test("only the assigned driver can advance the ride through its status lifecycle
   });
   assert.equal(riderUpdate.status, 403);
 
+  const arrived = await request(`/${rideId}/status`, {
+    method: "PATCH",
+    token: DRIVER_TOKEN,
+    body: { status: "arrived" }
+  });
+  assert.equal(arrived.status, 200);
+
   const started = await request(`/${rideId}/status`, {
     method: "PATCH",
     token: DRIVER_TOKEN,
@@ -209,6 +237,11 @@ test("participants can cancel before a trip starts but not during a trip", async
   const anotherRide = await createRide();
   const anotherRideId = (await anotherRide.json()).ride._id;
   await request(`/${anotherRideId}/accept`, { method: "POST", token: DRIVER_TOKEN });
+  await request(`/${anotherRideId}/status`, {
+    method: "PATCH",
+    token: DRIVER_TOKEN,
+    body: { status: "arrived" }
+  });
   await request(`/${anotherRideId}/status`, {
     method: "PATCH",
     token: DRIVER_TOKEN,

@@ -10,6 +10,10 @@ export function createRide(token, rideDetails) {
   });
 }
 
+export function getRideHistory(token) {
+  return requestJson(API_URL, "/rides/history", { token });
+}
+
 export function cancelRide(token, rideId) {
   return requestJson(API_URL, `/rides/${encodeURIComponent(rideId)}/cancel`, {
     method: "POST",

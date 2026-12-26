@@ -26,7 +26,9 @@ export function registerRideEventsConsumer(rabbit) {
           pickup: event.pickup,
           dropoff: event.dropoff,
           rideType: event.rideType,
+          distanceKm: event.distanceKm,
           estimatedFare: event.estimatedFare,
+          paymentMethod: event.paymentMethod,
           eligibleDriverPhones: drivers.map(({ phone }) => phone)
         }));
         return;

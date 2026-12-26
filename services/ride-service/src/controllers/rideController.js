@@ -1,8 +1,8 @@
 const RIDE_TYPES = new Set(["bike", "auto", "mini", "xl"]);
-const PAYMENT_METHODS = new Set(["cash", "upi"]);
+const FARE_PER_KM = 4;
 const STATUS_UPDATES = new Set(["arrived", "in_progress", "completed"]);
 const PLACE_FIELDS = new Set(["address", "latitude", "longitude"]);
-const REQUEST_FIELDS = new Set(["pickup", "dropoff", "rideType", "estimatedFare", "paymentMethod"]);
+const REQUEST_FIELDS = new Set(["pickup", "dropoff", "rideType", "distanceKm"]);
 
 function isObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -65,28 +65,17 @@ function validateRideRequest(body) {
   if (typeof body.rideType !== "string" || !RIDE_TYPES.has(body.rideType.trim().toLowerCase())) {
     return "rideType must be bike, auto, mini, or xl";
   }
-  if (
-    Object.hasOwn(body, "estimatedFare") &&
-    body.estimatedFare !== null &&
-    (typeof body.estimatedFare !== "number" || !Number.isFinite(body.estimatedFare) || body.estimatedFare < 0)
-  ) {
-    return "estimatedFare must be a non-negative number or null";
-  }
-
-  let paymentMethod = null;
-  if (Object.hasOwn(body, "paymentMethod") && body.paymentMethod !== null) {
-    if (typeof body.paymentMethod !== "string" || !PAYMENT_METHODS.has(body.paymentMethod.trim().toLowerCase())) {
-      return "paymentMethod must be cash, upi, or null";
-    }
-    paymentMethod = body.paymentMethod.trim().toLowerCase();
+  if (typeof body.distanceKm !== "number" || !Number.isFinite(body.distanceKm) || body.distanceKm <= 0) {
+    return "distanceKm must be a positive number";
   }
 
   return {
     pickup,
     dropoff,
     rideType: body.rideType.trim().toLowerCase(),
-    estimatedFare: body.estimatedFare ?? null,
-    paymentMethod
+    distanceKm: body.distanceKm,
+    estimatedFare: Math.round(body.distanceKm * FARE_PER_KM * 100) / 100,
+    paymentMethod: "cash"
   };
 }
 

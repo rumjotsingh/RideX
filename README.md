@@ -53,14 +53,13 @@ Use the API gateway at `http://localhost:3000`; it forwards authenticated ride r
 ```json
 {
   "pickup": { "address": "Central Station", "latitude": 30.7333, "longitude": 76.7794 },
-  "dropoff": { "address": "City Mall" },
+  "dropoff": { "address": "City Mall", "latitude": 30.741, "longitude": 76.783 },
   "rideType": "auto",
-  "estimatedFare": 86,
-  "paymentMethod": "upi"
+  "distanceKm": 6.7
 }
 ```
 
-Coordinates must be supplied as a latitude/longitude pair and are optional. `rideType` is `bike`, `auto`, `mini`, or `xl`; `paymentMethod` is `cash` or `upi`.
+Pickup and drop-off coordinates are required by the rider app to calculate the road distance. The service calculates the fare at ₹4/km and uses cash-only payment; clients cannot set the fare or payment method. `rideType` is `bike`, `auto`, `mini`, or `xl`.
 
 - `GET /rides/:rideId` returns a ride to its rider or assigned driver.
 - `GET /rides/history` returns rides where the authenticated user is the rider or assigned driver.

@@ -41,6 +41,7 @@ export function createRideService(
       pickup: ride.pickup,
       dropoff: ride.dropoff,
       rideType: ride.rideType,
+      distanceKm: ride.distanceKm,
       estimatedFare: ride.estimatedFare,
       paymentMethod: ride.paymentMethod
     });

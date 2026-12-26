@@ -8,7 +8,7 @@ import {
   updateDriverLocation,
   updateDriverProfile
 } from "./services/driverService.js";
-import { acceptRide, getRideId, getRideStatus, updateRideStatus } from "./services/rideService.js";
+import { acceptRide, getRideHistory, getRideId, getRideStatus, updateRideStatus } from "./services/rideService.js";
 import { connectRideSocket } from "./services/rideSocket.js";
 import "./styles.css";
 
@@ -27,6 +27,21 @@ const PATH_BY_SCREEN = {
 const SCREEN_BY_PATH = Object.fromEntries(
   Object.entries(PATH_BY_SCREEN).map(([screen, path]) => [path, screen])
 );
+
+function formatFare(fare) {
+  return new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 }).format(fare);
+}
+
+function rideRoute(ride) {
+  return `${ride.pickup?.address || "Pickup unavailable"} → ${ride.dropoff?.address || "Drop-off unavailable"}`;
+}
+
+function rideDate(ride) {
+  const value = ride.completedAt || ride.createdAt;
+  if (!value) return "Date unavailable";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "Date unavailable" : date.toLocaleString();
+}
 
 function screenForPath(path) {
   return SCREEN_BY_PATH[path] || "login";
@@ -116,6 +131,10 @@ function App() {
   const [session, setSession] = useState(readSession);
   const [driverProfile, setDriverProfile] = useState(null);
   const [currentRide, setCurrentRide] = useState(null);
+  const [rideHistory, setRideHistory] = useState([]);
+  const [rideHistoryLoading, setRideHistoryLoading] = useState(false);
+  const [rideHistoryError, setRideHistoryError] = useState("");
+  const [rideHistoryRefresh, setRideHistoryRefresh] = useState(0);
   const [routeOrigin, setRouteOrigin] = useState(null);
   const [vehicleForm, setVehicleForm] = useState({ type: "", make: "", model: "", color: "", registrationNumber: "" });
   const [loginStep, setLoginStep] = useState("phone");
@@ -228,6 +247,34 @@ function App() {
 
     return () => { active = false; };
   }, [token]);
+
+  useEffect(() => {
+    if (!token) {
+      setRideHistory([]);
+      setRideHistoryLoading(false);
+      setRideHistoryError("");
+      return undefined;
+    }
+
+    let active = true;
+    setRideHistory([]);
+    setRideHistoryLoading(true);
+    setRideHistoryError("");
+    getRideHistory(token)
+      .then((response) => {
+        if (!Array.isArray(response?.rides)) {
+          throw new Error("Ride history API returned an invalid response.");
+        }
+        if (active) setRideHistory(response.rides);
+      })
+      .catch((error) => {
+        if (active) setRideHistoryError(error.message);
+      })
+      .finally(() => {
+        if (active) setRideHistoryLoading(false);
+      });
+    return () => { active = false; };
+  }, [token, rideHistoryRefresh]);
 
   useEffect(() => {
     if (!token || !online || !navigator.geolocation) return undefined;
@@ -513,7 +560,9 @@ function App() {
   }
 
   function paymentReceived() {
-    showMessage("Payment marked as received.");
+    const fare = Number(rideRef.current?.estimatedFare ?? rideRef.current?.fare ?? 0);
+    showMessage(`₹${formatFare(fare)} cash collection marked received.`);
+    setRideHistoryRefresh((value) => value + 1);
     rideRef.current = null;
     setCurrentRide(null);
     setRouteOrigin(null);
@@ -532,6 +581,18 @@ function App() {
     const destinationAddress = ride.destination?.address || ride.destinationAddress || ride.dropoff?.address || ride.dropoffLocation?.address || ride.dropoffLocation || ride.destination || "Destination";
     const riderName = String(ride.rider?.name || ride.user?.name || ride.riderName || "Rider");
     const fare = ride.fare ?? ride.estimatedFare;
+    const distanceKm = ride.distanceKm;
+    const completedRides = rideHistory.filter((item) => item.status === "completed");
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const todayRides = completedRides.filter((item) => {
+      const completedAt = new Date(item.completedAt);
+      return Number.isFinite(completedAt.getTime()) && completedAt >= todayStart;
+    });
+    const todayEarnings = todayRides.reduce((total, item) =>
+      total + (Number.isFinite(item.estimatedFare) ? item.estimatedFare : 0), 0);
+    const completedFareTotal = completedRides.reduce((total, item) =>
+      total + (Number.isFinite(item.estimatedFare) ? item.estimatedFare : 0), 0);
     switch (screen) {
       case "login":
         return (
@@ -631,7 +692,8 @@ function App() {
             <div className="map-stage home-map">
               <RideMap className="driver-dashboard-map" currentLocation={currentLocation} />
               <div className="earnings-ribbon">
-                <span>Today’s earnings</span><strong>₹640</strong>
+                <span>Today’s completed fares</span>
+                <strong>{rideHistoryLoading ? "—" : rideHistoryError ? "Unavailable" : `₹${formatFare(todayEarnings)}`}</strong>
               </div>
               <div className="map-label"><span className="live-dot" /> {online ? available ? "You are online" : "Online · on a ride" : "You are offline"}</div>
             </div>
@@ -663,9 +725,9 @@ function App() {
               >
                 {online ? "Go offline" : "Go online"}
               </button>
+              {rideHistoryError && <p className="form-error" role="alert">Ride history unavailable: {rideHistoryError}</p>}
               <div className="dashboard-stats">
-                <span><strong>7</strong> trips</span>
-                <span><strong>4.9</strong> rating</span>
+                <span><strong>{rideHistoryLoading ? "—" : completedRides.length}</strong> completed trips</span>
                 <button className="text-button" onClick={() => setScreen("earnings")}>See earnings <span aria-hidden="true">↗</span></button>
               </div>
             </section>
@@ -677,12 +739,14 @@ function App() {
           <main className="page request-page">
             <div className="request-heading">
               <div><p className="eyebrow">RIDE REQUEST</p><h1>New request</h1></div>
-              <div className="countdown" aria-label="12 seconds to respond">12<span>s</span></div>
             </div>
             <section className="fare-card">
-              <p>Estimated fare{ride.paymentMethod ? ` · ${ride.paymentMethod}` : ""}</p>
-              <strong>{fare == null ? "Fare pending" : `₹${fare}`}</strong>
-              <span className="fare-details">{ride.rideType || ride.vehicleType || "Ride"} request</span>
+              <p>Estimated fare{ride.paymentMethod ? ` · ${ride.paymentMethod.toUpperCase()}` : ""}</p>
+              <strong>{fare == null ? "Fare pending" : `₹${formatFare(fare)}`}</strong>
+              <span className="fare-details">
+                {ride.rideType || ride.vehicleType || "Ride"} request
+                {typeof ride.distanceKm === "number" ? ` · ${ride.distanceKm.toFixed(2)} km × ₹4/km` : ""}
+              </span>
             </section>
             <section className="rider-card">
               <div className="route-point">
@@ -788,8 +852,8 @@ function App() {
               <button className="sos-button" onClick={() => setSosOpen(true)}>SOS</button>
             </div>
             <section className="trip-panel drop-panel">
-              <p className="eyebrow">DESTINATION · 2.6 KM LEFT</p>
-              <h1>12 min to drop</h1>
+              <p className="eyebrow">DESTINATION</p>
+              <h1>Continue to drop-off</h1>
               <p className="muted address">{typeof destinationAddress === "string" ? destinationAddress : JSON.stringify(destinationAddress)}</p>
               <GoogleMapsNavigation destination={ride.dropoff || { address: destinationAddress }}>Navigate to drop-off</GoogleMapsNavigation>
               <button className="button button-dark" disabled={rideBusy} onClick={() => advanceRide("completed", "complete")}>{rideBusy ? "Updating…" : "End trip"}</button>
@@ -816,18 +880,17 @@ function App() {
               <h1>Trip complete</h1>
             </div>
             <section className="collect-card">
-              <span>Collect from rider</span>
-              <strong>₹86</strong>
-              <p><span className="payment-dot" /> UPI payment pending</p>
+              <span>Collect cash from {riderName}</span>
+              <strong>₹{fare == null ? "—" : formatFare(fare)}</strong>
+              <p><span className="payment-dot" /> Cash payment · ₹4/km{typeof distanceKm === "number" ? ` · ${distanceKm.toFixed(2)} km` : ""}</p>
             </section>
             <section className="fare-breakdown">
-              <div><span>Fare</span><strong>₹86</strong></div>
-              <div><span>RideX fee and taxes</span><strong>− ₹14</strong></div>
-              <div className="driver-earn"><strong>You earn</strong><strong>₹72</strong></div>
+              <div><span>Distance fare</span><strong>{typeof distanceKm === "number" ? `${distanceKm.toFixed(2)} km × ₹4` : "—"}</strong></div>
+              <div className="driver-earn"><strong>Cash to collect</strong><strong>₹{fare == null ? "—" : formatFare(fare)}</strong></div>
             </section>
             <div className="bottom-action completion-actions">
-              <button className="button button-primary" onClick={paymentReceived}>Payment received</button>
-              <button className="text-button report-button" onClick={() => showMessage("Payment issue report started. Support will follow up.")}>Report a payment problem</button>
+              <button className="button button-primary" onClick={paymentReceived}>Cash collected</button>
+              <button className="text-button report-button" onClick={() => showMessage("Cash collection issue report started. Support will follow up.")}>Report a collection problem</button>
             </div>
           </main>
         );
@@ -836,30 +899,23 @@ function App() {
         return (
           <main className="page earnings-page">
             <header className="earnings-header">
-              <p className="eyebrow">YOUR PERFORMANCE</p>
+              <p className="eyebrow">COMPLETED RIDE FARES</p>
               <h1>Earnings</h1>
-              <p className="muted">This week, Mon to Thu</p>
-              <strong className="weekly-total">₹3,120</strong>
+              <p className="muted">Calculated from completed rides returned by the API</p>
+              <strong className="weekly-total">
+                {rideHistoryLoading ? "—" : rideHistoryError ? "Unavailable" : `₹${formatFare(completedFareTotal)}`}
+              </strong>
             </header>
-            <section className="chart" aria-label="Daily earnings: Monday ₹720, Tuesday ₹810, Wednesday ₹878, Today ₹712">
-              {[
-                { day: "Mon", amount: "₹720", height: "74%" },
-                { day: "Tue", amount: "₹810", height: "84%" },
-                { day: "Wed", amount: "₹878", height: "94%" },
-                { day: "Today", amount: "₹712", height: "72%" }
-              ].map((item) => (
-                <div className="chart-column" key={item.day}>
-                  <strong>{item.amount}</strong>
-                  <div className={`chart-bar ${item.day === "Today" ? "today-bar" : ""}`} style={{ height: item.height }} />
-                  <span>{item.day}</span>
+            {rideHistoryError && <p className="form-error" role="alert">Ride history unavailable: {rideHistoryError}</p>}
+            <section className="recent-trips">
+              <h2>Completed rides</h2>
+              {!rideHistoryLoading && !rideHistoryError && completedRides.length === 0 && <p>No completed rides were returned by the API.</p>}
+              {completedRides.map((item) => (
+                <div key={item._id || item.id}>
+                  <span>{rideRoute(item)} · {rideDate(item)}</span>
+                  <strong>{Number.isFinite(item.estimatedFare) ? `₹${formatFare(item.estimatedFare)}` : "Fare unavailable"}</strong>
                 </div>
               ))}
-            </section>
-            <section className="recent-trips">
-              <h2>Today’s recent trips</h2>
-              <div><span>Green Park to Station</span><strong>₹72</strong></div>
-              <div><span>Model Town to Grand Mall</span><strong>₹94</strong></div>
-              <div><span>Bus Stand to Sector 25</span><strong>₹81</strong></div>
             </section>
             <div className="bottom-action">
               <button className="button button-primary" onClick={() => setScreen("dashboard")}>Back to driving</button>
