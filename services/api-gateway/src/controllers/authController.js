@@ -1,7 +1,7 @@
 const PHONE_PATTERN = /^\+[1-9]\d{7,14}$/;
 const OTP_PATTERN = /^\d{6}$/;
 
-export function createAuthController(authService) {
+export function createAuthController(authService, onLogout = async () => {}) {
   return {
     sendOtp: async (req, res, next) => {
       const { phone } = req.body ?? {};
@@ -55,6 +55,7 @@ export function createAuthController(authService) {
     logout: async (req, res, next) => {
       try {
         await authService.logout(req.authSession.key);
+        await onLogout(req.authSession.data.phone);
         return res.status(204).end();
       } catch (error) {
         return next(error);

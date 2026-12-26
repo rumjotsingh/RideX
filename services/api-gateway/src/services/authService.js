@@ -1,4 +1,10 @@
-import { createHash, randomBytes, randomInt } from "node:crypto";
+import { randomInt } from "node:crypto";
+import {
+  createAccessToken,
+  sessionKey,
+  TOKEN_TTL_SECONDS,
+  verifyAccessToken
+} from "../../../../shared/auth/jwt.js";
 
 const VERIFY_OTP_SCRIPT = `
 local stored_code = redis.call("HGET", KEYS[1], "code")
@@ -20,13 +26,7 @@ return 1
 const OTP_TTL_SECONDS = 5 * 60;
 const OTP_COOLDOWN_SECONDS = 60;
 const OTP_MAX_ATTEMPTS = 5;
-const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
-
-function digest(value) {
-  return createHash("sha256").update(value).digest("hex");
-}
-
-export function createAuthService(redisClient) {
+export function createAuthService(redisClient, jwtSecret = process.env.JWT_SECRET) {
   async function sendOtp(phone) {
     const cooldownKey = `auth:otp-cooldown:${phone}`;
     const accepted = await redisClient.set(cooldownKey, "1", {
@@ -62,26 +62,33 @@ export function createAuthService(redisClient) {
       return { status: "invalid" };
     }
 
-    const token = randomBytes(32).toString("base64url");
-    const sessionKey = `auth:session:${digest(token)}`;
+    const token = createAccessToken(phone, jwtSecret);
+    const key = sessionKey(token);
     const session = { phone, createdAt: new Date().toISOString() };
 
-    await redisClient.set(sessionKey, JSON.stringify(session), {
-      EX: SESSION_TTL_SECONDS
+    await redisClient.set(key, JSON.stringify(session), {
+      EX: TOKEN_TTL_SECONDS
     });
 
     return {
       status: "verified",
       token,
-      expiresIn: SESSION_TTL_SECONDS,
+      expiresIn: TOKEN_TTL_SECONDS,
       user: { phone }
     };
   }
 
   async function getSession(token) {
-    const sessionKey = `auth:session:${digest(token)}`;
-    const value = await redisClient.get(sessionKey);
-    return value ? { key: sessionKey, data: JSON.parse(value) } : null;
+    const claims = verifyAccessToken(token, jwtSecret);
+    if (!claims) return null;
+
+    const key = sessionKey(token);
+    const value = await redisClient.get(key);
+    if (!value) return null;
+
+    const data = JSON.parse(value);
+    if (data.phone !== claims.phone) return null;
+    return { key, data, claims };
   }
 
   async function logout(sessionKey) {

@@ -1,31 +1,31 @@
-import { createHash } from "node:crypto";
+import { sessionKey, verifyAccessToken } from "../../../../shared/auth/jwt.js";
 
-function sessionKey(token) {
-  const digest = createHash("sha256").update(token).digest("hex");
-  return `auth:session:${digest}`;
-}
-
-export function createAuthenticate(redisClient) {
+export function createAuthenticate(redisClient, jwtSecret = process.env.JWT_SECRET) {
   return async function authenticate(req, res, next) {
     const authorization = req.get("authorization") ?? "";
-    const match = /^Bearer ([A-Za-z0-9_-]+)$/.exec(authorization);
+    const match = /^Bearer (\S{1,4096})$/.exec(authorization);
 
     if (!match) {
       return res.status(401).json({ error: "Authentication required" });
     }
 
     try {
-      const sessionValue = await redisClient.get(sessionKey(match[1]));
+      const claims = verifyAccessToken(match[1], jwtSecret);
+      if (!claims) {
+        return res.status(401).json({ error: "Invalid or expired session" });
+      }
+      const key = sessionKey(match[1]);
+      const sessionValue = await redisClient.get(key);
       if (!sessionValue) {
         return res.status(401).json({ error: "Invalid or expired session" });
       }
 
       const session = JSON.parse(sessionValue);
-      if (typeof session.phone !== "string") {
+      if (typeof session.phone !== "string" || session.phone !== claims.phone) {
         return res.status(401).json({ error: "Invalid or expired session" });
       }
 
-      req.authUser = { phone: session.phone };
+      req.authUser = { phone: session.phone, id: session.phone };
       return next();
     } catch (error) {
       return next(error);

@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState } from "react";
+import { fetchOsrmRoute, reverseGeocodePhoton } from "../../../shared/maps/config.js";
+import { LazyRideMap as RideMap } from "../../../shared/maps/LazyRideMap.jsx";
+import { PlaceSearch } from "../../../shared/maps/PlaceSearch.jsx";
 import { LegalPage } from "./components/LegalPage.jsx";
-import { MapCanvas } from "./components/MapCanvas.jsx";
 import { VehicleIcon } from "./components/VehicleIcon.jsx";
 import { logout, sendOtp, verifyOtp } from "./services/authService.js";
+import { cancelRide as cancelRideRequest, createRide, getRideHistory, getRideId, getRideStatus } from "./services/rideService.js";
+import { connectRideSocket } from "./services/rideSocket.js";
 import { getMyProfile, updateMyProfile } from "./services/userService.js";
 
 const SESSION_KEY = "ridex.session";
@@ -22,19 +26,16 @@ const SCREEN_BY_PATH = Object.fromEntries(
 );
 const LEGAL_BY_PATH = { "/terms": "terms", "/privacy": "privacy" };
 const VALID_PATHS = new Set(["/login", ...Object.keys(SCREEN_BY_PATH), ...Object.keys(LEGAL_BY_PATH)]);
-const PLACES = [
-  { name: "City Railway Station", area: "Station Road", distance: "4.2 km" },
-  { name: "Central Bus Stand", area: "GT Road", distance: "3.1 km" },
-  { name: "Grand Mall", area: "Sector 25", distance: "6.8 km" },
-  { name: "Civil Hospital", area: "Model Town", distance: "2.4 km" },
-  { name: "Tech Park Gate 2", area: "Industrial Area", distance: "9.5 km" }
-];
 const RIDES = [
-  { id: "bike", name: "Bike", minutes: 2, seats: 1, fare: 49 },
-  { id: "auto", name: "Auto", minutes: 4, seats: 3, fare: 86 },
-  { id: "mini", name: "Cab Mini", minutes: 5, seats: 4, fare: 142 },
-  { id: "xl", name: "Cab XL", minutes: 8, seats: 6, fare: 228 }
+  { id: "bike", name: "Bike", seats: 1 },
+  { id: "auto", name: "Auto", seats: 3 },
+  { id: "mini", name: "Cab Mini", seats: 4 },
+  { id: "xl", name: "Cab XL", seats: 6 }
 ];
+
+function formatFare(fare) {
+  return new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 }).format(fare);
+}
 
 function normalizePath(path) {
   return VALID_PATHS.has(path) ? path : "/login";
@@ -93,6 +94,54 @@ function Icon({ name, size = 22 }) {
 
 function Brand({ inverse = false }) {
   return <span className={`brand ${inverse ? "brand-inverse" : ""}`}>Ride<span>X</span></span>;
+}
+
+function SiteHeader({ auth, screen, legalPage, onNavigate, onOpenLegal, onSignIn }) {
+  const items = auth.token
+    ? [
+        { key: "home", label: "Home", action: () => onNavigate("home") },
+        { key: "activity", label: "Activity", action: () => onNavigate("activity") },
+        { key: "account", label: "Account", action: () => onNavigate("account") }
+      ]
+    : [
+        { key: "login", label: "Sign in", action: onSignIn },
+        { key: "terms", label: "Terms", action: () => onOpenLegal("terms") },
+        { key: "privacy", label: "Privacy", action: () => onOpenLegal("privacy") }
+      ];
+  const activeScreen = ["plan", "ride-selection", "searching", "driver-found", "in-trip", "receipt"].includes(screen)
+    ? "home"
+    : screen;
+  const activeKey = auth.token ? activeScreen : legalPage || "login";
+
+  return (
+    <header className="site-header">
+      <a
+        className="site-brand"
+        href={auth.token ? PATH_BY_SCREEN.home : "/login"}
+        onClick={(event) => {
+          event.preventDefault();
+          auth.token ? onNavigate("home") : onSignIn();
+        }}
+        aria-label="RideX home"
+      >
+        <Brand />
+      </a>
+      <nav className="site-nav" aria-label="Main navigation">
+        {items.map(({ key, label, action }) => (
+          <button
+            aria-current={activeKey === key ? "page" : undefined}
+            className={`site-nav-link ${activeKey === key ? "site-nav-link-active" : ""}`}
+            disabled={auth.checking && key === "login"}
+            key={key}
+            onClick={action}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+      {auth.token && <span className="site-role">Rider</span>}
+    </header>
+  );
 }
 
 function PrimaryButton({ children, onClick, disabled = false, secondary = false, className = "", type = "button" }) {
@@ -175,7 +224,6 @@ function AuthScreen({ onAuthenticated, onOpenLegal }) {
   return (
     <main className="auth-page">
       <section className="auth-story">
-        <div className="auth-brand"><Brand inverse /></div>
         <div className="auth-copy">
           <p className="eyebrow">YOUR NEXT RIDE STARTS HERE</p>
           <h1>Your city,<br />one tap away.</h1>
@@ -187,7 +235,6 @@ function AuthScreen({ onAuthenticated, onOpenLegal }) {
 
       <section className="auth-card">
         <div className="auth-form-wrap">
-          <div className="auth-mobile-brand"><Brand /></div>
           {step === "phone" ? (
             <>
               <p className="eyebrow auth-eyebrow">WELCOME TO RIDEX</p>
@@ -255,32 +302,7 @@ function AuthScreen({ onAuthenticated, onOpenLegal }) {
   );
 }
 
-function BottomNav({ active, onNavigate }) {
-  return (
-    <nav className="bottom-nav" aria-label="Main navigation">
-      {[
-        ["home", "Home"],
-        ["activity", "Activity"],
-        ["user", "Account"]
-      ].map(([icon, label]) => {
-        const key = label.toLowerCase();
-        return (
-          <button
-            aria-current={active === key ? "page" : undefined}
-            className={active === key ? "nav-item active" : "nav-item"}
-            key={key}
-            onClick={() => onNavigate(key)}
-          >
-            <Icon name={icon} size={20} />
-            <span>{label}</span>
-          </button>
-        );
-      })}
-    </nav>
-  );
-}
-
-function MapHeader({ onAccount, brand = false, back, right }) {
+function MapHeader({ onAccount, back, right }) {
   return (
     <header className="map-header">
       {back ? (
@@ -288,20 +310,19 @@ function MapHeader({ onAccount, brand = false, back, right }) {
       ) : (
         <button className="round-button menu-button" onClick={onAccount} aria-label="Open account"><Icon name="menu" /></button>
       )}
-      {brand && <Brand inverse />}
       {right}
     </header>
   );
 }
 
-function HomeScreen({ profile, onNavigate, onStartPlan, setRideType }) {
+function HomeScreen({ profile, onNavigate, onStartPlan, setRideType, currentLocation }) {
   return (
     <main className="home-screen">
-      <MapCanvas />
-      <MapHeader onAccount={() => onNavigate("account")} brand />
+      <RideMap className="rider-home-map" currentLocation={currentLocation} />
+      <MapHeader onAccount={() => onNavigate("account")} />
       <section className="home-sheet">
         <div className="sheet-handle" />
-        <p className="eyebrow home-eyebrow">MONDAY, YOUR WAY</p>
+        <p className="eyebrow home-eyebrow">YOUR RIDEX</p>
         <h1>Good morning{profile?.firstName ? `, ${profile.firstName}` : ""}</h1>
         <button className="destination-search" onClick={() => onStartPlan()}>
           <Icon name="search" size={22} />
@@ -320,12 +341,6 @@ function HomeScreen({ profile, onNavigate, onStartPlan, setRideType }) {
             </button>
           ))}
         </div>
-        <button className="saved-place" onClick={() => { onStartPlan("Green Park, Sector 12"); }}>
-          <span className="saved-place-icon"><Icon name="home" size={21} /></span>
-          <span className="saved-place-copy"><strong>Home</strong><small>Green Park, Sector 12</small></span>
-          <Icon name="chevron" size={19} />
-        </button>
-        <BottomNav active="home" onNavigate={onNavigate} />
       </section>
     </main>
   );
@@ -336,18 +351,76 @@ function ScreenHeader({ title, onBack, tag }) {
     <header className="screen-header">
       <button className="round-button" onClick={onBack} aria-label="Go back"><Icon name="back" /></button>
       <div><h1>{title}</h1>{tag && <span>{tag}</span>}</div>
-      <Brand />
     </header>
   );
 }
 
-function PlanScreen({ destination, setDestination, pickup, setPickup, stops, setStops, onBack, onChoose }) {
-  const [query, setQuery] = useState(destination);
-  const [showMapHint, setShowMapHint] = useState(false);
+function PlanScreen({
+  destination,
+  setDestination,
+  destinationPlace,
+  setDestinationPlace,
+  pickup,
+  setPickup,
+  pickupPlace,
+  setPickupPlace,
+  currentLocation,
+  onUseCurrentLocation,
+  stops,
+  setStops,
+  onBack,
+  onContinue
+}) {
+  const [mapTarget, setMapTarget] = useState("pickup");
+  const [mapPickBusy, setMapPickBusy] = useState(false);
+  const [mapPickError, setMapPickError] = useState("");
+  const mapPickController = useRef(null);
 
-  function choosePlace(place) {
-    setDestination(place);
-    onChoose(place);
+  useEffect(() => () => mapPickController.current?.abort(), []);
+
+  async function chooseMapPoint(point) {
+    mapPickController.current?.abort();
+    const controller = new AbortController();
+    mapPickController.current = controller;
+    const target = mapTarget;
+    setMapPickBusy(true);
+    setMapPickError("");
+    let place;
+    try {
+      const reverseGeocoded = await reverseGeocodePhoton(
+        point.latitude,
+        point.longitude,
+        controller.signal
+      );
+      place = {
+        ...point,
+        address: reverseGeocoded?.address || `${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}`
+      };
+    } catch (error) {
+      if (
+        error.name === "AbortError" ||
+        controller.signal.aborted ||
+        mapPickController.current !== controller
+      ) {
+        return;
+      }
+      place = {
+        ...point,
+        address: `${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}`
+      };
+      setMapPickError(error.message);
+    } finally {
+      if (mapPickController.current === controller) setMapPickBusy(false);
+    }
+
+    if (mapPickController.current !== controller) return;
+    if (target === "pickup") {
+      setPickup(place.address);
+      setPickupPlace(place);
+    } else {
+      setDestination(place.address);
+      setDestinationPlace(place);
+    }
   }
 
   return (
@@ -356,7 +429,21 @@ function PlanScreen({ destination, setDestination, pickup, setPickup, stops, set
       <section className="plan-fields">
         <div className="route-rail" aria-hidden="true"><span /><i /><span /></div>
         <label className="field-label" htmlFor="pickup">Pickup</label>
-        <input id="pickup" className="text-field pickup-field" value={pickup} onChange={(event) => setPickup(event.target.value)} />
+        <PlaceSearch
+          id="pickup"
+          value={pickup}
+          bias={currentLocation}
+          onChange={(value) => {
+            setPickup(value);
+            setPickupPlace(null);
+          }}
+          onSelect={(place) => {
+            setPickup(place.address);
+            setPickupPlace(place);
+          }}
+          placeholder="Search pickup location"
+        />
+        <button className="current-location-button" onClick={onUseCurrentLocation} type="button">Use current location</button>
         {stops.map((stop, index) => (
           <div className="extra-stop" key={index}>
             <label className="field-label" htmlFor={`stop-${index}`}>Stop {index + 1}</label>
@@ -366,43 +453,44 @@ function PlanScreen({ destination, setDestination, pickup, setPickup, stops, set
         ))}
         <label className="field-label" htmlFor="destination">Drop</label>
         <div className="destination-field-wrap">
-          <input
+          <PlaceSearch
             id="destination"
-            className="text-field destination-field"
-            onChange={(event) => setQuery(event.target.value)}
+            value={destination}
+            bias={currentLocation}
+            onChange={(value) => {
+              setDestination(value);
+              setDestinationPlace(null);
+            }}
+            onSelect={(place) => {
+              setDestination(place.address);
+              setDestinationPlace(place);
+            }}
             placeholder="Enter destination"
-            value={query}
           />
-          {query && <button className="clear-field" onClick={() => { setQuery(""); setDestination(""); }} aria-label="Clear destination"><Icon name="close" size={17} /></button>}
         </div>
         <div className="plan-actions">
           <button className="outline-pill" onClick={() => setStops([...stops, ""])}><Icon name="plus" size={18} /> Add stop</button>
-          <button className={`outline-pill ${showMapHint ? "pill-selected" : ""}`} onClick={() => setShowMapHint(!showMapHint)}><Icon name="pin" size={18} /> Set on map</button>
+          <button className={`outline-pill ${mapTarget === "pickup" ? "pill-selected" : ""}`} onClick={() => setMapTarget("pickup")}><Icon name="pin" size={18} /> Pick pickup on map</button>
+          <button className={`outline-pill ${mapTarget === "destination" ? "pill-selected" : ""}`} onClick={() => setMapTarget("destination")}><Icon name="pin" size={18} /> Pick drop-off on map</button>
         </div>
-        {showMapHint && <p className="map-hint">Tap a suggested place or enter an address to set your drop-off.</p>}
-      </section>
-      <section className="places-section">
-        <div className="section-heading"><span>Suggested places</span><small>NEAR YOU</small></div>
-        {PLACES.filter((place) => `${place.name} ${place.area}`.toLowerCase().includes(query.toLowerCase())).map((place) => (
-          <button className="place-row" key={place.name} onClick={() => choosePlace(place.name)}>
-            <span className="place-icon"><Icon name="pin" size={19} /></span>
-            <span className="place-copy"><strong>{place.name}</strong><small>{place.area}</small></span>
-            <span className="place-distance">{place.distance}</span>
-          </button>
-        ))}
-        {query && !PLACES.some((place) => place.name.toLowerCase() === query.toLowerCase()) && (
-          <button className="place-row custom-place" onClick={() => choosePlace(query)}>
-            <span className="place-icon"><Icon name="search" size={19} /></span>
-            <span className="place-copy"><strong>Drop at “{query}”</strong><small>Use this destination</small></span>
-            <Icon name="chevron" size={18} />
-          </button>
-        )}
+        <RideMap
+          className="plan-picker-map"
+          pickup={pickupPlace || (pickup ? { address: pickup } : null)}
+          destination={destinationPlace || (destination ? { address: destination } : null)}
+          currentLocation={currentLocation}
+          onMapPick={chooseMapPoint}
+        />
+        {mapPickBusy && <p className="map-hint" role="status">Looking up the selected location…</p>}
+        {mapPickError && <p className="map-error" role="alert">{mapPickError} The coordinates are still selected.</p>}
+        <button className="button button-primary plan-continue" disabled={!pickup.trim() || !destination.trim()} onClick={onContinue}>
+          Review ride options
+        </button>
       </section>
     </main>
   );
 }
 
-function RideSelection({ selectedRide, setSelectedRide, destination, payment, setPayment, onBack, onBook, notify }) {
+function RideSelection({ selectedRide, setSelectedRide, pickupPlace, destinationPlace, estimatedFare, distanceKm, fareLoading, fareError, onBack, onBook, booking, notify }) {
   const [couponOpen, setCouponOpen] = useState(false);
   const [coupon, setCoupon] = useState("");
   const [couponApplied, setCouponApplied] = useState(false);
@@ -410,13 +498,13 @@ function RideSelection({ selectedRide, setSelectedRide, destination, payment, se
 
   return (
     <main className="ride-screen ride-selection-screen">
-      <MapCanvas route />
-      <MapHeader back={onBack} right={<span className="distance-chip"><Icon name="pin" size={15} /> 6.7 km</span>} />
+      <RideMap className="map-canvas" pickup={pickupPlace} destination={destinationPlace} />
+      <MapHeader back={onBack} right={<span className="distance-chip"><Icon name="pin" size={15} /> Route preview</span>} />
       <section className="ride-sheet">
         <div className="sheet-handle" />
         <div className="ride-sheet-heading">
           <div><p className="eyebrow">YOUR RIDE, YOUR WAY</p><h1>Choose a ride</h1></div>
-          <span className="destination-chip"><Icon name="pin" size={14} /> {destination || "Your destination"}</span>
+          <span className="destination-chip"><Icon name="pin" size={14} /> {destinationPlace?.address || "Your destination"}</span>
         </div>
         <div className="ride-options">
           {RIDES.map((ride) => (
@@ -427,16 +515,17 @@ function RideSelection({ selectedRide, setSelectedRide, destination, payment, se
               onClick={() => setSelectedRide(ride.id)}
             >
               <VehicleIcon type={ride.id === "mini" || ride.id === "xl" ? "cab" : ride.id} />
-              <span className="ride-option-copy"><strong>{ride.name}</strong><small>{ride.minutes} min away <i>·</i> {ride.seats} {ride.seats === 1 ? "seat" : "seats"}</small></span>
-              <strong className="ride-fare">₹{ride.fare}</strong>
+              <span className="ride-option-copy"><strong>{ride.name}</strong><small>{ride.seats} {ride.seats === 1 ? "seat" : "seats"}</small></span>
+              <strong className="ride-fare">{estimatedFare == null ? "—" : `₹${formatFare(estimatedFare)}`}</strong>
             </button>
           ))}
         </div>
         <div className="ride-extras">
-          <button className="payment-choice" onClick={() => setPayment(payment === "UPI" ? "Cash" : "UPI")}>
+          <div className="payment-choice">
             <span className="payment-icon"><Icon name="card" size={17} /></span>
-            Pay by <strong>{payment}</strong><span className="chevron-small">⌄</span>
-          </button>
+            Pay by <strong>Cash only</strong>
+          </div>
+          <span className="ride-footnote">{fareLoading ? "Calculating route fare…" : distanceKm == null ? "Route distance unavailable" : `${distanceKm.toFixed(2)} km × ₹4/km`}</span>
           {couponApplied ? (
             <button className="coupon-applied" onClick={() => { setCouponApplied(false); setCoupon(""); }}>✓ {coupon.toUpperCase()} applied</button>
           ) : (
@@ -449,58 +538,76 @@ function RideSelection({ selectedRide, setSelectedRide, destination, payment, se
             <button type="submit" disabled={!coupon.trim()}>Apply</button>
           </form>
         )}
-        <PrimaryButton className="book-button" onClick={onBook}>Book {selected.name} <span>· ₹{selected.fare}</span><b>→</b></PrimaryButton>
+        {fareError && <p className="map-error" role="alert">{fareError}</p>}
+        <PrimaryButton className="book-button" disabled={booking || fareLoading || estimatedFare == null} onClick={onBook}>
+          {booking ? "Booking your ride…" : fareLoading ? "Calculating fare…" : <>Book {selected.name} <span>· {estimatedFare == null ? "Fare unavailable" : `₹${formatFare(estimatedFare)}`}</span><b>→</b></>}
+        </PrimaryButton>
         <p className="ride-footnote"><Icon name="shield" size={14} /> Free cancellation for the next 2 minutes</p>
       </section>
     </main>
   );
 }
 
-function SearchingScreen({ selectedRide, onCancel, onFound }) {
+function SearchingScreen({ selectedRide, ride, pickupPlace, destinationPlace, onCancel, cancelling }) {
   const selected = RIDES.find((ride) => ride.id === selectedRide) || RIDES[1];
+  const status = getRideStatus(ride);
   return (
     <main className="ride-screen full-map-screen">
-      <MapCanvas route />
-      <MapHeader back={onCancel} right={<span className="map-brand-chip">Ride<span>X</span></span>} />
+      <RideMap className="map-canvas" pickup={ride?.pickup || pickupPlace} destination={ride?.dropoff || destinationPlace} />
+      <MapHeader back={onCancel} right={<span className="arrival-chip">Looking nearby</span>} />
       <section className="status-sheet">
         <div className="sheet-handle" />
         <span className="status-orbit"><span /></span>
-        <p className="eyebrow">HANG TIGHT</p>
-        <h1>Finding your<br />driver</h1>
-        <p className="status-subtitle">{selected.name} · ₹{selected.fare} · Usually under 2 minutes</p>
+        <p className="eyebrow">RIDE REQUEST SENT</p>
+        <h1>{status === "accepted" ? "Your driver is on the way" : <>Finding your<br />driver</>}</h1>
+        <p className="status-subtitle">{selected.name} · {ride?.estimatedFare == null ? "Fare pending" : `₹${formatFare(ride.estimatedFare)} cash`}</p>
         <div className="progress-track"><span className="progress-animated" /></div>
-        <PrimaryButton className="demo-dark-button" onClick={onFound}>Preview: driver found</PrimaryButton>
-        <button className="cancel-button" onClick={onCancel}>Cancel request</button>
+        <p className="status-subtitle">We’ll let you know as soon as a driver accepts.</p>
+        <button className="cancel-button" disabled={cancelling} onClick={onCancel}>
+          {cancelling ? "Cancelling…" : "Cancel request"}
+        </button>
       </section>
     </main>
   );
 }
 
-function DriverFoundScreen({ onCancel, onStartTrip, notify }) {
+function DriverFoundScreen({ onCancel, ride, pickupPlace, destinationPlace, driverLocation, cancelling, notify }) {
+  const driver = ride?.driver || ride?.driverDetails || {};
+  const driverName = String(driver.name || ride?.driverName || "Your driver");
+  const vehicle = driver.vehicle || ride?.vehicle || {};
+  const vehicleLabel = [vehicle.color, vehicle.make, vehicle.model].filter(Boolean).join(" ") || vehicle.type || "RideX driver";
+  const plate = vehicle.registrationNumber || driver.registrationNumber;
   return (
     <main className="ride-screen full-map-screen">
-      <MapCanvas route />
-      <MapHeader back={onCancel} right={<span className="arrival-chip"><span className="live-dot" /> Arriving in 3 min</span>} />
+      <RideMap
+        className="map-canvas"
+        pickup={ride?.pickup || pickupPlace}
+        destination={ride?.dropoff || destinationPlace}
+        driverLocation={driverLocation}
+      />
+      <MapHeader back={onCancel} right={<span className="arrival-chip"><span className="live-dot" /> Driver accepted</span>} />
       <section className="driver-sheet">
         <div className="sheet-handle" />
-        <div className="pin-share"><span>Share PIN with driver</span><strong>4827</strong></div>
+        {ride?.pickupPin && <div className="pin-share"><span>Share PIN with driver</span><strong>{ride.pickupPin}</strong></div>}
         <div className="driver-card">
-          <span className="driver-avatar">RK</span>
-          <span className="driver-details"><strong>Rakesh Kumar</strong><small><span className="rating-star">★</span> 4.9 rating · Green auto</small></span>
-          <span className="plate-number">XX 00 AB 1234</span>
+          <span className="driver-avatar">{driverName.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase()}</span>
+          <span className="driver-details"><strong>{driverName}</strong><small>{vehicleLabel}</small></span>
+          {plate && <span className="plate-number">{plate}</span>}
         </div>
+        {driverLocation && <p className="live-location" role="status">Driver location updated · {driverLocation.latitude.toFixed(4)}, {driverLocation.longitude.toFixed(4)}</p>}
         <div className="driver-actions">
-          <a className="driver-action" href="tel:+911234567890">Call</a>
+          {driver.phone && <a className="driver-action" href={`tel:${driver.phone}`}>Call</a>}
           <button className="driver-action" onClick={() => notify("Chat will be available when your driver connects.")}>Chat</button>
-          <button className="driver-action driver-cancel" onClick={onCancel}>Cancel</button>
+          <button className="driver-action driver-cancel" disabled={cancelling} onClick={onCancel}>{cancelling ? "Cancelling…" : "Cancel"}</button>
         </div>
-        <PrimaryButton className="start-trip-button" onClick={onStartTrip}>Preview: start trip <span>→</span></PrimaryButton>
       </section>
     </main>
   );
 }
 
-function TripScreen({ onEndTrip, notify }) {
+function TripScreen({ ride, pickupPlace, destinationPlace, driverLocation, notify }) {
+  const dropoffAddress = ride?.dropoff?.address || destinationPlace?.address || "Your destination";
+
   async function shareTrip() {
     const shareText = "I'm on a RideX trip. Track my journey with RideX.";
     try {
@@ -518,66 +625,59 @@ function TripScreen({ onEndTrip, notify }) {
 
   return (
     <main className="ride-screen full-map-screen">
-      <MapCanvas route />
-      <MapHeader back={onEndTrip} right={<button className="sos-button" onClick={() => notify("Demo only: emergency services are not connected.")}>SOS</button>} />
+      <RideMap
+        className="map-canvas"
+        pickup={ride?.pickup || pickupPlace}
+        destination={ride?.dropoff || destinationPlace}
+        driverLocation={driverLocation}
+      />
+      <MapHeader back={() => notify("Your trip is in progress.")} right={<button className="sos-button" onClick={() => notify("Demo only: emergency services are not connected.")}>SOS</button>} />
       <section className="trip-sheet">
         <div className="sheet-handle" />
         <p className="eyebrow">ENJOY THE RIDE</p>
-        <h1>12 min to drop</h1>
-        <p className="trip-destination"><strong>City Railway Station</strong><span>2.6 km left</span></p>
-        <div className="trip-progress"><span /></div>
-        <div className="trip-safe-card"><Icon name="shield" size={20} /><span><strong>Your trip is protected</strong><small>Share your live trip with someone you trust.</small></span></div>
+        <h1>On the way</h1>
+        <p className="trip-destination"><strong>{dropoffAddress}</strong><span>Live route</span></p>
+        <div className="trip-safe-card"><Icon name="shield" size={20} /><span><strong>Ride in progress</strong><small>{driverLocation ? "Driver location is updating on the map." : "Your driver will complete the trip at drop-off."}</small></span></div>
         <button className="share-trip-button" onClick={shareTrip}>Share trip with family <Icon name="chevron" size={18} /></button>
-        <PrimaryButton className="demo-dark-button" onClick={onEndTrip}>Preview: end trip</PrimaryButton>
+        <p className="status-subtitle">Your driver will complete the trip when you arrive.</p>
       </section>
     </main>
   );
 }
 
-function ReceiptScreen({ onHome, payment, notify }) {
-  const [rating, setRating] = useState(4);
+function ReceiptScreen({ ride, onHome, notify }) {
   const [paid, setPaid] = useState(false);
+  const fare = ride?.estimatedFare;
+  const distanceKm = ride?.distanceKm;
 
-  function completePayment(method) {
+  function completePayment() {
     setPaid(true);
-    notify(method === "UPI" ? "UPI payment is ready to connect." : "Cash payment recorded. Thanks for riding!");
-    if (method === "Cash") setTimeout(onHome, 1200);
+    notify("Cash payment recorded. Thanks for riding!");
+    setTimeout(onHome, 1200);
   }
 
   return (
     <main className="receipt-page">
-      <div className="receipt-topline"><Brand /><span className="receipt-check"><Icon name="check" size={20} /></span></div>
+      <div className="receipt-topline"><span className="receipt-check"><Icon name="check" size={20} /></span></div>
       <p className="eyebrow">RIDE COMPLETE</p>
       <h1>You have arrived</h1>
       <section className="fare-card">
         <span>Total fare</span>
-        <strong>₹86</strong>
-        <small>Auto · 6.7 km · 19 min</small>
+        <strong>{typeof fare === "number" ? `₹${formatFare(fare)}` : "Fare unavailable"}</strong>
+        <small>{ride?.rideType || "Ride"} · {typeof distanceKm === "number" ? `${distanceKm.toFixed(2)} km` : "distance unavailable"}</small>
       </section>
       <div className="fare-lines">
-        <p><span>Base fare</span><strong>₹30</strong></p>
-        <p><span>Distance and time</span><strong>₹48</strong></p>
-        <p><span>Taxes and fees</span><strong>₹8</strong></p>
+        <p><span>Distance fare · ₹4/km</span><strong>{typeof distanceKm === "number" ? `${distanceKm.toFixed(2)} km` : "—"}</strong></p>
+        <p><span>Payment method</span><strong>Cash only</strong></p>
       </div>
-      <section className="rating-section">
-        <div><h2>Rate your driver</h2><p>How was your ride with Rakesh?</p></div>
-        <div className="rating-buttons" role="group" aria-label="Rate your driver">
-          {[1, 2, 3, 4, 5].map((value) => (
-            <button aria-label={`${value} star${value === 1 ? "" : "s"}`} aria-pressed={rating === value} className={value <= rating ? "star-button selected" : "star-button"} key={value} onClick={() => setRating(value)}>
-              <Icon name="star" size={21} />
-            </button>
-          ))}
-        </div>
-      </section>
       <div className="receipt-actions">
-        <PrimaryButton disabled={paid} onClick={() => completePayment("UPI")}>{paid ? "Payment noted" : `Pay ₹86 by ${payment}`}</PrimaryButton>
-        <button className="cash-link" disabled={paid} onClick={() => completePayment("Cash")}>Paid in cash</button>
+        <PrimaryButton disabled={paid || typeof fare !== "number"} onClick={completePayment}>{paid ? "Payment noted" : typeof fare === "number" ? `I paid ₹${formatFare(fare)} in cash` : "Fare unavailable"}</PrimaryButton>
       </div>
     </main>
   );
 }
 
-function AccountScreen({ profile, onSave, onLogout, onNavigate, onOpenLegal, busy }) {
+function AccountScreen({ profile, onSave, onLogout, onNavigate, onOpenLegal, onBack, busy }) {
   const [firstName, setFirstName] = useState(profile?.firstName || "");
   const [lastName, setLastName] = useState(profile?.lastName || "");
   const [email, setEmail] = useState(profile?.email || "");
@@ -613,12 +713,12 @@ function AccountScreen({ profile, onSave, onLogout, onNavigate, onOpenLegal, bus
 
   return (
     <main className="utility-page">
-      <header className="utility-header">
+      <header className="utility-header utility-header-with-back">
+        <button className="round-button" onClick={onBack} aria-label="Go back"><Icon name="back" /></button>
         <div><p className="eyebrow">YOUR RIDEX</p><h1>Account</h1></div>
-        <Brand />
       </header>
       <section className="account-profile-card">
-        <span className="profile-avatar">{profile?.firstName?.[0]?.toUpperCase() || "R"}</span>
+        <span className="profile-avatar">{profile?.firstName?.[0]?.toUpperCase() || <Icon name="user" />}</span>
         <div><strong>{[profile?.firstName, profile?.lastName].filter(Boolean).join(" ") || "Your profile"}</strong><span>{profile?.phone || "Add your name to personalize your account"}</span></div>
         <button className="edit-profile-button" onClick={() => setEdit(!edit)}>{edit ? "Cancel" : "Edit"}</button>
       </section>
@@ -636,8 +736,7 @@ function AccountScreen({ profile, onSave, onLogout, onNavigate, onOpenLegal, bus
       <section className="account-list">
         <button className="account-row" onClick={() => setEdit(true)}><span className="account-row-icon"><Icon name="user" /></span><span><strong>Personal information</strong><small>Manage your profile details</small></span><Icon name="chevron" size={18} /></button>
         <button className="account-row" onClick={() => onNavigate("activity")}><span className="account-row-icon"><Icon name="clock" /></span><span><strong>Your rides</strong><small>See your recent ride activity</small></span><Icon name="chevron" size={18} /></button>
-        <button className="account-row" onClick={() => onNavigate("plan")}><span className="account-row-icon"><Icon name="heart" /></span><span><strong>Saved places</strong><small>Home · Green Park, Sector 12</small></span><Icon name="chevron" size={18} /></button>
-        <div className="account-row static-row"><span className="account-row-icon"><Icon name="card" /></span><span><strong>Payment methods</strong><small>UPI and cash</small></span><span className="payment-tag">UPI</span></div>
+        <div className="account-row static-row"><span className="account-row-icon"><Icon name="card" /></span><span><strong>Payment method</strong><small>Cash only · pay your driver directly</small></span><span className="payment-tag">CASH</span></div>
       </section>
       <button className="logout-button" onClick={onLogout}>Log out <span>↗</span></button>
       <div className="account-legal-links">
@@ -646,34 +745,69 @@ function AccountScreen({ profile, onSave, onLogout, onNavigate, onOpenLegal, bus
         <button onClick={() => onOpenLegal("privacy")}>Privacy policy</button>
       </div>
       <p className="version-label">RideX Rider · Made for getting there</p>
-      <BottomNav active="account" onNavigate={onNavigate} />
     </main>
   );
 }
 
-function ActivityScreen({ onNavigate }) {
+function ActivityScreen({ token, onNavigate, onBack }) {
+  const [apiResponse, setApiResponse] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+    setApiResponse(null);
+    getRideHistory(token)
+      .then((response) => {
+        if (!Array.isArray(response?.rides)) {
+          throw new Error("Ride history API returned an invalid response.");
+        }
+        if (active) setApiResponse(response);
+      })
+      .catch((requestError) => {
+        if (active) setError(requestError.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [token]);
+
+  const rides = apiResponse?.rides || [];
+
   return (
     <main className="utility-page">
-      <header className="utility-header">
+      <header className="utility-header utility-header-with-back">
+        <button className="round-button" onClick={onBack} aria-label="Go back"><Icon name="back" /></button>
         <div><p className="eyebrow">YOUR JOURNEYS</p><h1>Activity</h1></div>
-        <Brand />
       </header>
-      <div className="activity-intro"><span className="activity-illustration"><Icon name="activity" size={34} /></span><h2>Every ride has a story.</h2><p>Your recent trips will show up here.</p></div>
       <section className="activity-list">
-        <p className="section-heading"><span>DEMO RIDES</span><small>RECENT</small></p>
-        <article className="activity-card">
-          <span className="activity-vehicle"><VehicleIcon type="auto" /></span>
-          <span className="activity-details"><strong>City Railway Station</strong><small>Green Park · Today, 9:42 AM</small></span>
-          <span className="activity-fare">₹86</span>
-        </article>
-        <article className="activity-card">
-          <span className="activity-vehicle cab"><VehicleIcon type="cab" /></span>
-          <span className="activity-details"><strong>Grand Mall</strong><small>Home · Yesterday, 6:18 PM</small></span>
-          <span className="activity-fare">₹142</span>
-        </article>
+        <p className="section-heading"><span>RIDE HISTORY</span><small>API</small></p>
+        {loading && <p role="status">Loading ride history…</p>}
+        {error && <p className="form-error" role="alert">{error}</p>}
+        {!loading && !error && rides.length === 0 && <p>No rides were returned by the API.</p>}
+        {rides.map((ride) => (
+          <article className="activity-card activity-card-api" key={ride._id || ride.id}>
+            <span className={`activity-vehicle ${ride.rideType === "mini" || ride.rideType === "xl" ? "cab" : ""}`}>
+              <VehicleIcon type={ride.rideType === "mini" || ride.rideType === "xl" ? "cab" : ride.rideType || "auto"} />
+            </span>
+            <span className="activity-details">
+              <strong>{ride.pickup?.address || "Pickup unavailable"} → {ride.dropoff?.address || "Drop-off unavailable"}</strong>
+              <small>{ride.status || "Status unavailable"} · {ride.createdAt ? new Date(ride.createdAt).toLocaleString() : "Date unavailable"}</small>
+            </span>
+            <span className="activity-fare">{typeof ride.estimatedFare === "number" ? `₹${formatFare(ride.estimatedFare)}` : "—"}</span>
+          </article>
+        ))}
+        {apiResponse && (
+          <details className="activity-api-response">
+            <summary>View raw API response</summary>
+            <pre>{JSON.stringify(apiResponse, null, 2)}</pre>
+          </details>
+        )}
       </section>
       <PrimaryButton className="activity-ride-button" onClick={() => onNavigate("plan")}>Plan a new ride <span>→</span></PrimaryButton>
-      <BottomNav active="activity" onNavigate={onNavigate} />
     </main>
   );
 }
@@ -685,17 +819,72 @@ function Toast({ message, onClose }) {
 
 export default function App() {
   const [auth, setAuth] = useState({ checking: true, token: null, profile: null });
+  const [currentRide, setCurrentRide] = useState(null);
+  const [driverLocation, setDriverLocation] = useState(null);
+  const [rideBusy, setRideBusy] = useState(false);
   const [route, setRoute] = useState(() => normalizePath(window.location.pathname));
   const [screen, setScreen] = useState(() => SCREEN_BY_PATH[normalizePath(window.location.pathname)] || "home");
   const [destination, setDestination] = useState("");
   const [pickup, setPickup] = useState("Current location");
+  const [pickupPlace, setPickupPlace] = useState(null);
+  const [destinationPlace, setDestinationPlace] = useState(null);
+  const [currentLocation, setCurrentLocation] = useState(null);
   const [stops, setStops] = useState([]);
   const [selectedRide, setSelectedRide] = useState("auto");
-  const [payment, setPayment] = useState("UPI");
+  const [routeDistanceKm, setRouteDistanceKm] = useState(null);
+  const [fareLoading, setFareLoading] = useState(false);
+  const [fareError, setFareError] = useState("");
   const [profileBusy, setProfileBusy] = useState(false);
   const [toastMessage, setToastMessage] = useState("");
   const [legalPage, setLegalPage] = useState(() => LEGAL_BY_PATH[normalizePath(window.location.pathname)] || null);
   const legalReturnPath = useRef("/login");
+  const activeRideId = getRideId(currentRide);
+  const estimatedFare = routeDistanceKm == null ? null : Math.round(routeDistanceKm * 400) / 100;
+
+  useEffect(() => {
+    if (screen !== "ride-selection") return undefined;
+
+    const pickupCoordinates = pickupPlace;
+    const destinationCoordinates = destinationPlace;
+    if (
+      !Number.isFinite(pickupCoordinates?.latitude) ||
+      !Number.isFinite(pickupCoordinates?.longitude) ||
+      !Number.isFinite(destinationCoordinates?.latitude) ||
+      !Number.isFinite(destinationCoordinates?.longitude)
+    ) {
+      setRouteDistanceKm(null);
+      setFareLoading(false);
+      setFareError("Select pickup and drop-off from search or the map to calculate the fare.");
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    setRouteDistanceKm(null);
+    setFareLoading(true);
+    setFareError("");
+    fetchOsrmRoute(pickupCoordinates, destinationCoordinates, controller.signal)
+      .then((routeDetails) => {
+        if (routeDetails.distanceKm <= 0) {
+          throw new Error("Pickup and drop-off must be different locations.");
+        }
+        setRouteDistanceKm(routeDetails.distanceKm);
+      })
+      .catch((error) => {
+        if (error.name !== "AbortError") {
+          setFareError(`Could not calculate the route fare: ${error.message}`);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setFareLoading(false);
+      });
+    return () => controller.abort();
+  }, [
+    screen,
+    pickupPlace?.latitude,
+    pickupPlace?.longitude,
+    destinationPlace?.latitude,
+    destinationPlace?.longitude
+  ]);
 
   function navigateToPath(path, { replace = false } = {}) {
     const historyMethod = replace ? "replaceState" : "pushState";
@@ -798,6 +987,83 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [toastMessage]);
 
+  useEffect(() => {
+    if (!auth.token || !activeRideId) return undefined;
+
+    const socket = connectRideSocket(auth.token);
+    const matchesActiveRide = (event) => {
+      const eventRideId = getRideId(event);
+      return !eventRideId || eventRideId === activeRideId;
+    };
+    const joinRide = () => socket.emit("ride:join", { rideId: activeRideId });
+    const updateRide = (event, status) => {
+      if (!matchesActiveRide(event)) return;
+      const update = event?.ride || event?.data?.ride || event?.data || event;
+      setCurrentRide((ride) => ({ ...ride, ...update, status: status || getRideStatus(event) || ride?.status }));
+    };
+    const handleRideStatus = (event) => {
+      if (!matchesActiveRide(event)) return;
+      const status = getRideStatus(event);
+      updateRide(event, status);
+      if (status === "accepted") navigateScreen("driver-found");
+      if (status === "in_progress") navigateScreen("in-trip");
+      if (status === "completed") navigateScreen("receipt");
+      if (status === "arrived") notify("Your driver has arrived.");
+      if (status === "cancelled" || status === "expired") {
+        setCurrentRide(null);
+        setDriverLocation(null);
+        navigateScreen("home");
+        notify(status === "expired" ? "The ride request expired." : "The ride was cancelled.");
+      }
+    };
+    const handleRideAccepted = (event) => {
+      updateRide(event, "accepted");
+      if (matchesActiveRide(event)) {
+        navigateScreen("driver-found");
+        notify("Your driver accepted the ride.");
+      }
+    };
+    const handleRideClosed = (message) => (event) => {
+      if (!matchesActiveRide(event)) return;
+      setCurrentRide(null);
+      setDriverLocation(null);
+      navigateScreen("home");
+      notify(message);
+    };
+    const handleDriverLocation = (event) => {
+      if (!matchesActiveRide(event)) return;
+      const location = event?.driverLocation || event?.location || event;
+      const latitude = Number(location?.latitude);
+      const longitude = Number(location?.longitude);
+      if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
+        setDriverLocation({ latitude, longitude });
+      }
+    };
+    const handleSocketError = () => notify("Reconnecting to your ride updates…");
+    const handleCancelled = handleRideClosed("The ride was cancelled.");
+    const handleExpired = handleRideClosed("The ride request expired.");
+
+    socket.on("connect", joinRide);
+    socket.on("ride:accepted", handleRideAccepted);
+    socket.on("ride:status", handleRideStatus);
+    socket.on("ride:cancelled", handleCancelled);
+    socket.on("ride:expired", handleExpired);
+    socket.on("driver:location", handleDriverLocation);
+    socket.on("connect_error", handleSocketError);
+    if (socket.connected) joinRide();
+
+    return () => {
+      socket.off("connect", joinRide);
+      socket.off("ride:accepted", handleRideAccepted);
+      socket.off("ride:status", handleRideStatus);
+      socket.off("ride:cancelled", handleCancelled);
+      socket.off("ride:expired", handleExpired);
+      socket.off("driver:location", handleDriverLocation);
+      socket.off("connect_error", handleSocketError);
+      socket.disconnect();
+    };
+  }, [auth.token, activeRideId]);
+
   function notify(message) {
     setToastMessage(message);
   }
@@ -846,7 +1112,10 @@ export default function App() {
   }
 
   function openPlan(prefill = "") {
-    if (prefill) setDestination(prefill);
+    if (prefill) {
+      setDestination(prefill);
+      setDestinationPlace(null);
+    }
     navigateScreen("plan");
   }
 
@@ -855,64 +1124,174 @@ export default function App() {
     else navigateScreen(target);
   }
 
-  function chooseDestination(place) {
-    setDestination(place);
+  function continueToRideSelection() {
     navigateScreen("ride-selection");
   }
 
-  function cancelRide() {
-    navigateScreen("home");
-    notify("Ride request cancelled.");
+  function useCurrentLocation() {
+    if (!navigator.geolocation) {
+      notify("Location access is not available in this browser.");
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        const place = {
+          address: "Current location",
+          latitude: coords.latitude,
+          longitude: coords.longitude
+        };
+        setCurrentLocation(place);
+        setPickup(place.address);
+        setPickupPlace(place);
+      },
+      (error) => notify(`Could not read your location: ${error.message}`),
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+    );
   }
 
+  async function bookRide() {
+    if (rideBusy) return;
+    if (routeDistanceKm == null) {
+      notify("Calculate a route with pickup and drop-off coordinates before booking.");
+      return;
+    }
+    setRideBusy(true);
+    try {
+      const result = await createRide(auth.token, {
+        pickup: {
+          address: pickup,
+          latitude: pickupPlace?.latitude ?? null,
+          longitude: pickupPlace?.longitude ?? null
+        },
+        dropoff: {
+          address: destination,
+          latitude: destinationPlace?.latitude ?? null,
+          longitude: destinationPlace?.longitude ?? null
+        },
+        rideType: selectedRide,
+        distanceKm: routeDistanceKm
+      });
+      const bookedRide = result?.ride || result?.data?.ride || result?.data || result;
+      if (!getRideId(bookedRide)) {
+        throw new Error("The ride service did not return a ride ID. Please try again.");
+      }
+      setCurrentRide(bookedRide);
+      setDriverLocation(null);
+      navigateScreen("searching");
+      notify("Ride booked. Finding a nearby driver…");
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      setRideBusy(false);
+    }
+  }
+
+  async function cancelRide() {
+    if (rideBusy) return;
+    if (!activeRideId) {
+      navigateScreen("home");
+      return;
+    }
+
+    setRideBusy(true);
+    try {
+      await cancelRideRequest(auth.token, activeRideId);
+      setCurrentRide(null);
+      setDriverLocation(null);
+      navigateScreen("home");
+      notify("Ride request cancelled.");
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      setRideBusy(false);
+    }
+  }
+
+  const siteHeader = (
+    <SiteHeader
+      auth={auth}
+      screen={screen}
+      legalPage={legalPage}
+      onNavigate={navigate}
+      onOpenLegal={openLegalPage}
+      onSignIn={() => navigateToPath("/login", { replace: true })}
+    />
+  );
+
   if (auth.checking) {
-    return <main className="loading-screen"><Brand /><span className="loading-spinner" /><p>Getting your RideX ready</p></main>;
+    return (
+      <div className="app-shell">
+        {siteHeader}
+        <main className="loading-screen"><span className="loading-spinner" /><p>Getting your RideX ready</p></main>
+      </div>
+    );
   }
 
   if (!auth.token) {
     return (
-      <>
+      <div className="app-shell">
+        {siteHeader}
         <div hidden={Boolean(legalPage)}>
           <AuthScreen onAuthenticated={handleAuthenticated} onOpenLegal={openLegalPage} />
         </div>
         {legalPage && <LegalPage type={legalPage} onBack={returnFromLegal} onSwitch={(type) => openLegalPage(type, { replace: true })} />}
         <Toast message={toastMessage} onClose={() => setToastMessage("")} />
-      </>
+      </div>
     );
   }
 
+  const mapPickup = currentRide?.pickup || pickupPlace;
+  const mapDestination = currentRide?.dropoff || destinationPlace;
   let content;
   switch (screen) {
     case "plan":
-      content = <PlanScreen destination={destination} setDestination={setDestination} pickup={pickup} setPickup={setPickup} stops={stops} setStops={setStops} onBack={() => navigateScreen("home")} onChoose={chooseDestination} />;
+      content = (
+        <PlanScreen
+          destination={destination}
+          setDestination={setDestination}
+          destinationPlace={destinationPlace}
+          setDestinationPlace={setDestinationPlace}
+          pickup={pickup}
+          setPickup={setPickup}
+          pickupPlace={pickupPlace}
+          setPickupPlace={setPickupPlace}
+          currentLocation={currentLocation}
+          onUseCurrentLocation={useCurrentLocation}
+          stops={stops}
+          setStops={setStops}
+          onBack={() => navigateScreen("home")}
+          onContinue={continueToRideSelection}
+        />
+      );
       break;
     case "ride-selection":
-      content = <RideSelection selectedRide={selectedRide} setSelectedRide={setSelectedRide} destination={destination} payment={payment} setPayment={setPayment} onBack={() => navigateScreen("plan")} onBook={() => navigateScreen("searching")} notify={notify} />;
+      content = <RideSelection selectedRide={selectedRide} setSelectedRide={setSelectedRide} pickupPlace={mapPickup} destinationPlace={mapDestination} estimatedFare={estimatedFare} distanceKm={routeDistanceKm} fareLoading={fareLoading} fareError={fareError} onBack={() => navigateScreen("plan")} onBook={bookRide} booking={rideBusy} notify={notify} />;
       break;
     case "searching":
-      content = <SearchingScreen selectedRide={selectedRide} onCancel={cancelRide} onFound={() => navigateScreen("driver-found")} />;
+      content = <SearchingScreen selectedRide={selectedRide} ride={currentRide} pickupPlace={mapPickup} destinationPlace={mapDestination} onCancel={cancelRide} cancelling={rideBusy} />;
       break;
     case "driver-found":
-      content = <DriverFoundScreen onCancel={cancelRide} onStartTrip={() => navigateScreen("in-trip")} notify={notify} />;
+      content = <DriverFoundScreen onCancel={cancelRide} ride={currentRide} pickupPlace={mapPickup} destinationPlace={mapDestination} driverLocation={driverLocation} cancelling={rideBusy} notify={notify} />;
       break;
     case "in-trip":
-      content = <TripScreen onEndTrip={() => navigateScreen("receipt")} notify={notify} />;
+      content = <TripScreen ride={currentRide} pickupPlace={mapPickup} destinationPlace={mapDestination} driverLocation={driverLocation} notify={notify} />;
       break;
     case "receipt":
-      content = <ReceiptScreen onHome={() => { navigateScreen("home"); notify("You're all set. Thanks for riding with us!"); }} payment={payment} notify={notify} />;
+      content = <ReceiptScreen ride={currentRide} onHome={() => { setCurrentRide(null); setDriverLocation(null); navigateScreen("home"); notify("You're all set. Thanks for riding with us!"); }} notify={notify} />;
       break;
     case "activity":
-      content = <ActivityScreen onNavigate={navigate} />;
+      content = <ActivityScreen token={auth.token} onNavigate={navigate} onBack={() => navigateScreen("home", { replace: true })} />;
       break;
     case "account":
-      content = <AccountScreen profile={auth.profile} onSave={handleProfileSave} onLogout={handleLogout} onNavigate={navigate} onOpenLegal={openLegalPage} busy={profileBusy} />;
+      content = <AccountScreen profile={auth.profile} onSave={handleProfileSave} onLogout={handleLogout} onNavigate={navigate} onOpenLegal={openLegalPage} onBack={() => navigateScreen("home", { replace: true })} busy={profileBusy} />;
       break;
     default:
-      content = <HomeScreen profile={auth.profile} onNavigate={navigate} onStartPlan={openPlan} setRideType={setSelectedRide} />;
+      content = <HomeScreen profile={auth.profile} onNavigate={navigate} onStartPlan={openPlan} setRideType={setSelectedRide} currentLocation={currentLocation} />;
   }
 
   return (
     <div className="app-shell">
+      {siteHeader}
       <div hidden={Boolean(legalPage)}>{content}</div>
       {legalPage && <LegalPage type={legalPage} onBack={returnFromLegal} onSwitch={(type) => openLegalPage(type, { replace: true })} />}
       <Toast message={toastMessage} onClose={() => setToastMessage("")} />

@@ -10,6 +10,7 @@ function toDriverProfile(driver) {
     vehicle: driver.vehicle,
     documents: driver.documents,
     isVerified: driver.isVerified,
+    isOnline: driver.isOnline,
     isAvailable: driver.isAvailable,
     location: driver.location,
     createdAt: driver.createdAt,
@@ -48,12 +49,27 @@ export function createDriverService(driverModel = Driver) {
   }
 
   async function updateAvailability(phone, isAvailable) {
-    const driver = await driverModel.findOneAndUpdate(
+    await driverModel.findOneAndUpdate(
       { phone },
-      { $set: { isAvailable }, $setOnInsert: { phone } },
+      { $set: { isOnline: isAvailable }, $setOnInsert: { phone } },
       { returnDocument: "after", upsert: true, setDefaultsOnInsert: true, runValidators: true }
     );
-    return toDriverProfile(driver);
+
+    if (isAvailable) {
+      await driverModel.findOneAndUpdate(
+        { phone, activeRideId: null },
+        { $set: { isAvailable: true } },
+        { returnDocument: "after", runValidators: true }
+      );
+    } else {
+      await driverModel.findOneAndUpdate(
+        { phone },
+        { $set: { isAvailable: false } },
+        { returnDocument: "after", runValidators: true }
+      );
+    }
+
+    return getProfile(phone);
   }
 
   async function updateLocation(phone, location) {

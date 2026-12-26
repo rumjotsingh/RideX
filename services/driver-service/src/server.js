@@ -5,6 +5,9 @@ import mongoose from "mongoose";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createClient } from "redis";
+import { assertJwtConfiguration } from "../../../shared/auth/jwt.js";
+import { RabbitMQClient } from "../../../shared/messaging/rabbitmq.js";
+import { registerRideEventsConsumer } from "./consumers/ride-events.consumer.js";
 import { createDriverRouter } from "./routes/drivers.js";
 import { createDriverService } from "./services/driverService.js";
 
@@ -43,6 +46,7 @@ export function createApp({ redisClient, driverService }) {
 }
 
 async function start() {
+  assertJwtConfiguration();
   await mongoose.connect(getMongoUri());
 
   const redisClient = createClient({
@@ -53,6 +57,13 @@ async function start() {
   });
   await redisClient.connect();
 
+  const rabbit = new RabbitMQClient({
+    url: process.env.RABBITMQ_URL,
+    redisClient
+  });
+  registerRideEventsConsumer(rabbit);
+  await rabbit.start();
+
   const driverService = createDriverService();
   const app = createApp({ redisClient, driverService });
   const port = Number(process.env.DRIVER_SERVICE_PORT || 3003);
@@ -61,15 +72,32 @@ async function start() {
   });
 
   async function shutdown() {
-    server.close(async () => {
-      await redisClient.quit();
-      await mongoose.disconnect();
-      process.exit(0);
+    try {
+      await rabbit.close();
+    } finally {
+      try {
+        await new Promise((resolve, reject) => {
+          server.close((error) => error ? reject(error) : resolve());
+        });
+      } finally {
+        try {
+          await redisClient.quit();
+        } finally {
+          await mongoose.disconnect();
+        }
+      }
+    }
+  }
+
+  function handleShutdown() {
+    shutdown().catch((error) => {
+      console.error("Driver service shutdown failed", error);
+      process.exitCode = 1;
     });
   }
 
-  process.once("SIGINT", shutdown);
-  process.once("SIGTERM", shutdown);
+  process.once("SIGINT", handleShutdown);
+  process.once("SIGTERM", handleShutdown);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

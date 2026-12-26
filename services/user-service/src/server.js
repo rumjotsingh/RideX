@@ -5,6 +5,7 @@ import mongoose from "mongoose";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createClient } from "redis";
+import { assertJwtConfiguration } from "../../../shared/auth/jwt.js";
 import { createAuthenticate } from "./middleware/authenticate.js";
 import { createUserRouter } from "./routes/users.js";
 import { createUserService } from "./services/userService.js";
@@ -45,6 +46,7 @@ export function createApp({ redisClient, userService }) {
 }
 
 async function start() {
+  assertJwtConfiguration();
   await mongoose.connect(getMongoUri());
 
   const redisClient = createClient({

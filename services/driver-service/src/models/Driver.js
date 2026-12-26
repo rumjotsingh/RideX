@@ -46,7 +46,9 @@ const driverSchema = new mongoose.Schema(
       profilePhoto: { type: String, default: null, maxlength: 512 }
     },
     isVerified: { type: Boolean, default: false },
+    isOnline: { type: Boolean, default: false },
     isAvailable: { type: Boolean, default: false },
+    activeRideId: { type: String, default: null },
     location: {
       latitude: { type: Number, min: -90, max: 90, default: null },
       longitude: { type: Number, min: -180, max: 180, default: null },
